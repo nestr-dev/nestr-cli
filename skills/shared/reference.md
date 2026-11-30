@@ -256,7 +256,7 @@ nestr nests recurrence delete-series <id>                # delete the series and
 assign dialog in the app does for work that sits inside a role or circle: the nest keeps
 its parent and shows under the role as a mirror. Its current owner stays when they fill
 that role; otherwise the role's first filler takes over (nobody for a circle). To choose
-which filler owns it, pass `--assignee` in the same call: that always wins.
+the owner yourself, pass `--assignee` in the same call: that always wins.
 `--clear-proxy-assign` (update only), or naming the role or circle the nest already sits
 in, removes it. A nest directly under a role or circle is moved there instead, and the
 server warns. Moving a nest under the role it is proxy-assigned to clears the proxy, since
