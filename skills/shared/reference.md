@@ -254,11 +254,13 @@ nestr nests recurrence delete-series <id>                # delete the series and
 
 `--proxy-assign <roleOrCircleId>` on `nests create` and `nests update` does what the
 assign dialog in the app does for work that sits inside a role or circle: the nest keeps
-its parent, shows under the role as a mirror, and its assignee becomes the role's first
-filler (nobody for a circle; an `--assignee` in the same call wins). `--clear-proxy-assign`
-(update only), or naming the role or circle the nest already sits in, removes it. A nest
-directly under a role or circle is moved there instead, and the server warns. Read it
-back as `proxyAssign` with `nests get <id> -o json`.
+its parent and shows under the role as a mirror. Its current owner stays when they fill
+that role; otherwise the role's first filler takes over (nobody for a circle). To choose
+which filler owns it, pass `--assignee` in the same call: that always wins.
+`--clear-proxy-assign` (update only), or naming the role or circle the nest already sits
+in, removes it. A nest directly under a role or circle is moved there instead, and the
+server warns. Moving a nest under the role it is proxy-assigned to clears the proxy, since
+the role then holds it directly. Read it back as `proxyAssign` with `nests get <id> -o json`.
 
 ```bash
 nestr nests update <taskId> --proxy-assign <roleId>
