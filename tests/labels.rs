@@ -276,3 +276,139 @@ async fn read_only_blocks_label_delete_before_writing() {
 
     std::env::remove_var("NESTR_HOME");
 }
+
+// ---- label activity: GET /workspaces/:ws/labels/:labelId/activity (Nestr web
+// 2026-12-03 and later), with an optional userId to narrow it to one member.
+
+fn activity_entry() -> serde_json::Value {
+    serde_json::json!({
+        "_id": "a1",
+        "date": "2026-11-07T10:00:00.000Z",
+        "verb": "userLabel.fieldsUpdated",
+        "label": "legal_rep",
+        "subjectUserId": "member1",
+        "actor": "tokens:t1:api",
+        "apiTokenId": "t1",
+        "before": {"fields": {"f-url": "a"}},
+        "after": {"fields": {"f-url": "b"}}
+    })
+}
+
+#[tokio::test]
+async fn label_activity_reads_the_label_trail_without_a_user_filter() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/workspaces/ws1/labels/legal_rep/activity"))
+        .and(wiremock::matchers::query_param_is_missing("userId"))
+        .and(wiremock::matchers::query_param_is_missing("limit"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "status": "success", "data": [activity_entry()]
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let client = NestrClient::new(server.uri(), "tok").unwrap();
+    let data = labels::fetch_activity(&client, "ws1", "legal_rep", None, None)
+        .await
+        .unwrap();
+    assert_eq!(data[0]["verb"], "userLabel.fieldsUpdated");
+    assert_eq!(data[0]["subjectUserId"], "member1");
+}
+
+#[tokio::test]
+async fn label_activity_narrows_to_one_member_and_passes_limit() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/workspaces/ws1/labels/legal_rep/activity"))
+        .and(wiremock::matchers::query_param("userId", "member1"))
+        .and(wiremock::matchers::query_param("limit", "5"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "status": "success", "data": [activity_entry()]
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let client = NestrClient::new(server.uri(), "tok").unwrap();
+    let data = labels::fetch_activity(&client, "ws1", "legal_rep", Some("member1"), Some(5))
+        .await
+        .unwrap();
+    assert_eq!(data.as_array().map(Vec::len), Some(1));
+}
+
+#[tokio::test]
+async fn label_activity_sends_a_qualified_label_id_short() {
+    // `<ws>:legal_rep` is how a label is qualified with its workspace; the path takes it short.
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/workspaces/ws1/labels/legal_rep/activity"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "status": "success", "data": []
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let client = NestrClient::new(server.uri(), "tok").unwrap();
+    let data = labels::fetch_activity(&client, "ws1", "ws1:legal_rep", None, None)
+        .await
+        .unwrap();
+    assert_eq!(data, serde_json::json!([]));
+}
+
+#[tokio::test]
+async fn label_activity_on_an_older_server_needs_a_newer_one() {
+    // A Nestr server from before 2026-12-03 has no such route and answers the GET
+    // with its web page.
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/workspaces/ws1/labels/legal_rep/activity"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "text/html")
+                .set_body_string("<!DOCTYPE html><html><body>Nestr</body></html>"),
+        )
+        .mount(&server)
+        .await;
+    let client = NestrClient::new(server.uri(), "tok").unwrap();
+    let e = labels::fetch_activity(&client, "ws1", "legal_rep", None, None)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(e, nestr_cli::error::NestrError::Unsupported { .. }),
+        "{e}"
+    );
+    assert!(e.to_string().contains("newer Nestr server"), "{e}");
+}
+
+#[test]
+fn label_activity_takes_a_label_and_an_optional_user() {
+    use clap::Parser;
+    #[derive(Parser)]
+    struct Cli {
+        #[command(subcommand)]
+        cmd: labels::LabelsCmd,
+    }
+    let cli = Cli::try_parse_from([
+        "nestr",
+        "activity",
+        "legal_rep",
+        "--user",
+        "member1",
+        "--limit",
+        "20",
+    ])
+    .unwrap();
+    match cli.cmd {
+        labels::LabelsCmd::Activity {
+            label_id,
+            user,
+            limit,
+        } => {
+            assert_eq!(label_id, "legal_rep");
+            assert_eq!(user.as_deref(), Some("member1"));
+            assert_eq!(limit, Some(20));
+        }
+        _ => panic!("expected labels activity"),
+    }
+    assert!(Cli::try_parse_from(["nestr", "activity"]).is_err());
+    assert!(Cli::try_parse_from(["nestr", "activity", "legal_rep", "--limit", "101"]).is_err());
+}
