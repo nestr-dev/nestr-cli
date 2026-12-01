@@ -79,7 +79,19 @@ pub enum UserLabelsCmd {
         #[arg(long = "field", required = true)]
         fields: Vec<String>,
     },
+    /// Moved: the audit trail is read by label, `nestr labels activity <labelId>
+    /// --user <userId>`. Kept hidden so a script calling it is told where it went.
+    #[command(hide = true)]
+    Activity {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
 }
+
+/// What `users labels activity` says now that the trail is read by label.
+pub const LABEL_ACTIVITY_MOVED: &str = "`nestr users labels activity` has moved: the audit \
+     trail is read by label. Run `nestr labels activity <labelId> --user <userId>` (Nestr web \
+     2026-12-03 or later).";
 
 #[derive(Subcommand)]
 pub enum UserGroupsCmd {
@@ -472,6 +484,12 @@ fn render_group_names(data: &Value, output: OutputFormat) -> Result<()> {
 }
 
 pub async fn run(cmd: UsersCmd, g: &GlobalArgs) -> Result<()> {
+    if let UsersCmd::Labels {
+        cmd: UserLabelsCmd::Activity { .. },
+    } = cmd
+    {
+        anyhow::bail!(LABEL_ACTIVITY_MOVED);
+    }
     let (cfg, client) = resolve_client(g).await?;
     let ws = cfg.require_workspace()?.to_string();
     match cmd {
@@ -580,6 +598,7 @@ pub async fn run(cmd: UsersCmd, g: &GlobalArgs) -> Result<()> {
                     set_user_label_fields(&client, &ws, &user_id, &label_id, &parsed).await?;
                 render_label_change(&data, "updated", cfg.output)?;
             }
+            UserLabelsCmd::Activity { .. } => unreachable!("refused before the client"),
         },
         UsersCmd::Groups { cmd } => match cmd {
             UserGroupsCmd::Show { id } => {

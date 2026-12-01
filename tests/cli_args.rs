@@ -337,3 +337,18 @@ fn insights_compare_takes_a_bare_include_sub_circles_after_the_metric() {
         "--include-sub-circles=false",
     ]);
 }
+
+#[test]
+fn users_labels_activity_points_to_labels_activity() {
+    // The trail is read by label since Nestr web 2026-12-03. The old command is kept
+    // hidden so a script calling it is told where it went, before any profile is read.
+    let out = run(&["users", "labels", "activity", "u1", "--limit", "5"]);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success());
+    assert!(
+        stderr.contains("nestr labels activity <labelId> --user <userId>"),
+        "{stderr}"
+    );
+    let help = run(&["users", "labels", "--help"]);
+    assert!(!String::from_utf8_lossy(&help.stdout).contains("activity"));
+}
