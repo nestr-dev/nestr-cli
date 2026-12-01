@@ -121,10 +121,10 @@ pub enum NestsCmd {
         #[arg(long = "field")]
         fields: Vec<String>,
         /// Proxy-assign the new nest to a role or circle by id, as the assign dialog in
-        /// the app does: it keeps its parent, shows under the role as a mirror, and its
-        /// assignee becomes the role's first filler (--assignee wins). Only a nest inside
-        /// a role or circle can be proxy-assigned; one directly under a role or circle is
-        /// moved there instead, with a warning.
+        /// the app does: it keeps its parent and shows under the role as a mirror. An
+        /// --assignee in the same call is the owner; without one the role's first filler
+        /// is. Only a nest inside a role or circle can be proxy-assigned; one directly
+        /// under a role or circle is moved there instead, with a warning.
         #[arg(long, value_name = "ROLE_OR_CIRCLE_ID")]
         proxy_assign: Option<String>,
         /// Create it already done, e.g. to record work that is finished. Bare
@@ -191,9 +191,10 @@ pub enum NestsCmd {
         #[arg(long = "field")]
         fields: Vec<String>,
         /// Proxy-assign the nest to a role or circle by id, as the assign dialog in the
-        /// app does: it keeps its parent, shows under the role as a mirror, and its
-        /// assignee becomes the role's first filler (--assignee wins). Naming the role or
-        /// circle it already sits in clears it. Only a nest inside a role or circle can be
+        /// app does: it keeps its parent and shows under the role as a mirror. Its current
+        /// owner stays when they fill that role; otherwise the role's first filler takes
+        /// over. Pass --assignee to choose the owner yourself. Naming the role or circle
+        /// it already sits in clears it. Only a nest inside a role or circle can be
         /// proxy-assigned; one directly under a role or circle is moved there instead,
         /// with a warning.
         #[arg(long, value_name = "ROLE_OR_CIRCLE_ID")]
