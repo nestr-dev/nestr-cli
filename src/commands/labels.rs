@@ -56,6 +56,18 @@ pub enum LabelsCmd {
     },
     /// Delete a workspace label (admin). It comes off every item carrying it.
     Delete { label_id: String },
+    /// Audit trail of a people label, newest first: who it was added to or removed
+    /// from, and every field value changed (workspace admins). Needs Nestr web
+    /// 2026-12-03 or later.
+    Activity {
+        label_id: String,
+        /// Only the entries about this member (user id).
+        #[arg(long, value_name = "USER_ID")]
+        user: Option<String>,
+        /// Max entries (server default 50, max 100).
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..=100))]
+        limit: Option<u32>,
+    },
     /// Personal labels.
     Personal {
         #[command(subcommand)]
@@ -116,6 +128,38 @@ pub async fn fetch_workspace_one(
         .get(
             &format!("/workspaces/{workspace_id}/labels/{label_id}"),
             &[],
+        )
+        .await?;
+    let (data, _, _) = unwrap_data(raw);
+    Ok(data)
+}
+
+/// The audit trail of one label on the workspace's people, newest first, as
+/// `GET /workspaces/:ws/labels/:labelId/activity` (Nestr web 2026-12-03 and later).
+/// `user_id` narrows it to one member. A label qualified with its workspace
+/// (`<ws>:legal_rep`) is sent short, as the other label routes take it.
+pub async fn fetch_activity(
+    client: &NestrClient,
+    workspace_id: &str,
+    label_id: &str,
+    user_id: Option<&str>,
+    limit: Option<u32>,
+) -> crate::error::Result<Value> {
+    let limit = limit.map(|n| n.to_string());
+    let mut params: Vec<(&str, &str)> = Vec::new();
+    if let Some(u) = user_id {
+        params.push(("userId", u));
+    }
+    if let Some(l) = &limit {
+        params.push(("limit", l));
+    }
+    let raw: Value = client
+        .get(
+            &format!(
+                "/workspaces/{workspace_id}/labels/{}/activity",
+                super::users::short_label_id(workspace_id, label_id)
+            ),
+            &params,
         )
         .await?;
     let (data, _, _) = unwrap_data(raw);
@@ -314,6 +358,33 @@ fn output_label(data: &Value, output: crate::config::OutputFormat) -> Result<()>
     Ok(())
 }
 
+fn render_activity(data: &Value, output: crate::config::OutputFormat) -> Result<()> {
+    match output {
+        crate::config::OutputFormat::Json => print_json(data)?,
+        crate::config::OutputFormat::Text => {
+            let rows: Vec<Vec<String>> = data
+                .as_array()
+                .map(|a| a.as_slice())
+                .unwrap_or_default()
+                .iter()
+                .map(|e| {
+                    let s = |k: &str| e.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+                    vec![s("date"), s("verb"), s("subjectUserId"), s("actor")]
+                })
+                .collect();
+            if rows.is_empty() {
+                render::print_no_results("No label activity.");
+            } else {
+                println!(
+                    "{}",
+                    render::format_table(&["DATE", "VERB", "MEMBER", "ACTOR"], rows)
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 pub async fn run(cmd: LabelsCmd, g: &GlobalArgs) -> Result<()> {
     let (cfg, client) = resolve_client(g).await?;
     match cmd {
@@ -392,6 +463,21 @@ pub async fn run(cmd: LabelsCmd, g: &GlobalArgs) -> Result<()> {
                     println!("deleted label {}", render::clean_text(id));
                 }
             }
+        }
+        LabelsCmd::Activity {
+            label_id,
+            user,
+            limit,
+        } => {
+            let data = fetch_activity(
+                &client,
+                cfg.require_workspace()?,
+                &label_id,
+                user.as_deref(),
+                limit,
+            )
+            .await?;
+            render_activity(&data, cfg.output)?;
         }
         LabelsCmd::Personal { cmd } => match cmd {
             PersonalCmd::List { search } => {

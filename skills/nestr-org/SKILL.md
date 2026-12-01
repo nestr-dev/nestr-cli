@@ -72,7 +72,6 @@ nestr users list --label legal_rep       # members carrying a people label (labe
 nestr users labels add <userId> legal_rep --field url=https://example.com/r/1   # admin by default
 nestr users labels set <userId> legal_rep --field url=   # change a field value; empty clears it
 nestr users labels remove <userId> legal_rep   # values are kept, hidden, and return on re-add
-nestr users labels activity <userId> --limit 20   # audit trail (workspace admins)
 ```
 
 People labels (`users labels …` and `users list --label`) need a Nestr server with user
@@ -80,6 +79,15 @@ labels. Label and field writes go through the member itself (`PATCH /workspaces/
 with `labels` and `fields`, as on a nest) and need Nestr web 2026-11-17 or later; `add` and
 `remove` read the member's labels first, because a write sends the whole set. An older server
 makes the CLI exit with "needs a newer Nestr server".
+
+The audit trail is read by label: who it was added to or removed from, and every field value
+changed, newest first, for workspace admins. `--user` narrows it to one member. It needs Nestr
+web 2026-12-03 or later.
+
+```bash
+nestr labels activity legal_rep --limit 20               # the label's trail across members
+nestr labels activity legal_rep --user <userId>          # one member's trail for that label
+```
 
 ```bash
 nestr labels create "Legal rep" --applies-to nests,users --user-fields '[{"id":"url","code":"url","title":"Register","type":"url"}]'

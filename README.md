@@ -104,7 +104,7 @@ Besides your request, every API call carries three identifying headers: `User-Ag
 | `auth`, `profiles`, `me` | authenticate, switch profiles, show identity |
 | `search`, `nests`, `comments` | find and read/edit nests and their files; discuss |
 | `inbox`, `plan`, `work`, `activity` | capture, plan the day, open work, recent activity |
-| `notifications`, `labels`, `projects` | stay current, manage labels, list projects |
+| `notifications`, `labels`, `projects` | stay current, manage labels and read a people label's audit trail, list projects |
 | `dm`, `queues` | direct messages, support queues |
 | `tensions` | governance: propose → consent → enact |
 | `workspaces`, `circles`, `roles`, `users`, `groups` | org structure & members, reference documents |

@@ -424,24 +424,6 @@ async fn label_write_on_a_server_without_user_labels_is_refused_before_writing()
 }
 
 #[tokio::test]
-async fn label_activity_passes_limit() {
-    let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path("/workspaces/ws1/users/u1/labels/activity"))
-        .and(wiremock::matchers::query_param("limit", "5"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-            "status":"success","data":[{"_id":"a1","verb":"userLabel.added","label":"legal_rep"}]
-        })))
-        .mount(&server)
-        .await;
-    let client = NestrClient::new(server.uri(), "tok").unwrap();
-    let data = users::fetch_label_activity(&client, "ws1", "u1", Some(5))
-        .await
-        .unwrap();
-    assert_eq!(data[0]["verb"], "userLabel.added");
-}
-
-#[tokio::test]
 async fn label_errors_from_the_member_patch_keep_code_and_map_status() {
     let server = MockServer::start().await;
     for (status, code) in [

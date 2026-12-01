@@ -79,14 +79,19 @@ pub enum UserLabelsCmd {
         #[arg(long = "field", required = true)]
         fields: Vec<String>,
     },
-    /// Audit trail of label changes on a member (workspace admins), newest first.
+    /// Moved: the audit trail is read by label, `nestr labels activity <labelId>
+    /// --user <userId>`. Kept hidden so a script calling it is told where it went.
+    #[command(hide = true)]
     Activity {
-        user_id: String,
-        /// Max entries (server default 50, max 100).
-        #[arg(long, value_parser = clap::value_parser!(u32).range(1..=100))]
-        limit: Option<u32>,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
     },
 }
+
+/// What `users labels activity` says now that the trail is read by label.
+pub const LABEL_ACTIVITY_MOVED: &str = "`nestr users labels activity` has moved: the audit \
+     trail is read by label. Run `nestr labels activity <labelId> --user <userId>` (Nestr web \
+     2026-12-03 or later).";
 
 #[derive(Subcommand)]
 pub enum UserGroupsCmd {
@@ -404,26 +409,6 @@ pub async fn remove_user_label(
     Ok(label_change(user_id, short, &before, &after))
 }
 
-pub async fn fetch_label_activity(
-    client: &NestrClient,
-    ws: &str,
-    user_id: &str,
-    limit: Option<u32>,
-) -> crate::error::Result<Value> {
-    let limit = limit.map(|n| n.to_string());
-    let mut params: Vec<(&str, &str)> = Vec::new();
-    if let Some(l) = &limit {
-        params.push(("limit", l));
-    }
-    let raw: Value = client
-        .get(
-            &format!("/workspaces/{ws}/users/{user_id}/labels/activity"),
-            &params,
-        )
-        .await?;
-    Ok(unwrap_data(raw).0)
-}
-
 fn render_fields(fields: &Map<String, Value>) {
     for (k, v) in fields {
         let shown = match v {
@@ -456,33 +441,6 @@ fn render_label_change(data: &Value, verb: &str, output: OutputFormat) -> Result
             );
             if let Some(f) = data["fields"].as_object() {
                 render_fields(f);
-            }
-        }
-    }
-    Ok(())
-}
-
-fn render_label_activity(data: &Value, output: OutputFormat) -> Result<()> {
-    match output {
-        OutputFormat::Json => print_json(data)?,
-        OutputFormat::Text => {
-            let rows: Vec<Vec<String>> = data
-                .as_array()
-                .map(|a| a.as_slice())
-                .unwrap_or_default()
-                .iter()
-                .map(|e| {
-                    let s = |k: &str| e.get(k).and_then(Value::as_str).unwrap_or("").to_string();
-                    vec![s("date"), s("verb"), s("label"), s("actor")]
-                })
-                .collect();
-            if rows.is_empty() {
-                render::print_no_results("No label activity.");
-            } else {
-                println!(
-                    "{}",
-                    render::format_table(&["DATE", "VERB", "LABEL", "ACTOR"], rows)
-                );
             }
         }
     }
@@ -526,6 +484,12 @@ fn render_group_names(data: &Value, output: OutputFormat) -> Result<()> {
 }
 
 pub async fn run(cmd: UsersCmd, g: &GlobalArgs) -> Result<()> {
+    if let UsersCmd::Labels {
+        cmd: UserLabelsCmd::Activity { .. },
+    } = cmd
+    {
+        anyhow::bail!(LABEL_ACTIVITY_MOVED);
+    }
     let (cfg, client) = resolve_client(g).await?;
     let ws = cfg.require_workspace()?.to_string();
     match cmd {
@@ -634,10 +598,7 @@ pub async fn run(cmd: UsersCmd, g: &GlobalArgs) -> Result<()> {
                     set_user_label_fields(&client, &ws, &user_id, &label_id, &parsed).await?;
                 render_label_change(&data, "updated", cfg.output)?;
             }
-            UserLabelsCmd::Activity { user_id, limit } => {
-                let data = fetch_label_activity(&client, &ws, &user_id, limit).await?;
-                render_label_activity(&data, cfg.output)?;
-            }
+            UserLabelsCmd::Activity { .. } => unreachable!("refused before the client"),
         },
         UsersCmd::Groups { cmd } => match cmd {
             UserGroupsCmd::Show { id } => {

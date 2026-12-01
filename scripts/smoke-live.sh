@@ -74,12 +74,19 @@ run "$newer|$insights" "insights list --to 2025-01-01" insights list --to 2025-0
 run "$insights" "insights list --user me" insights list --user me
 run "$newer|$insights" "insights compare tactical_completed" insights compare tactical_completed
 
-me_id="$("$bin" -o json me 2>/dev/null | grep -o '"_id"[[:space:]]*:[[:space:]]*"[^"]*"' | head -n 1 | sed 's/.*"\([^"]*\)"$/\1/')"
-if [[ -n "$me_id" ]]; then
-  run "$newer|permission denied" "users labels activity <me>" users labels activity "$me_id" --limit 5
+first_id() { grep -o '"_id"[[:space:]]*:[[:space:]]*"[^"]*"' | head -n 1 | sed 's/.*"\([^"]*\)"$/\1/'; }
+label_id="$("$bin" -o json labels list 2>/dev/null | first_id)"
+me_id="$("$bin" -o json me 2>/dev/null | first_id)"
+if [[ -z "$label_id" ]]; then
+  echo "SKIP  labels activity  (no workspace label to read)"
 else
-  echo "FAIL  users labels activity  (could not read your user id from \`nestr -o json me\`)"
-  fails=$((fails + 1))
+  run "$newer|permission denied" "labels activity <label>" labels activity "$label_id" --limit 5
+  if [[ -n "$me_id" ]]; then
+    run "$newer|permission denied" "labels activity <label> --user <me>" labels activity "$label_id" --user "$me_id" --limit 5
+  else
+    echo "FAIL  labels activity --user  (could not read your user id from \`nestr -o json me\`)"
+    fails=$((fails + 1))
+  fi
 fi
 
 if [[ $fails -gt 0 ]]; then
