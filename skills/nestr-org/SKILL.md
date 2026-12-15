@@ -98,8 +98,10 @@ nestr nests create --parent <circleId> --template <templateId> --title "Sales EM
 nestr nests create --parent <circleId> --template facilitator --follow-template
 ```
 
-`--title` is optional with `--template`: the template's title and labels are used.
-`--label` is refused with it. Creating a role or circle from a template needs the same
+`--title` is optional with `--template`: the template's title and labels are used,
+and a `--title` you pass replaces the title. `--label` is refused with it.
+`--follow-template` switches on the new role's "follow template" setting, as the app's
+switch does, so the template keeps driving the fields it locks. Creating a role or circle from a template needs the same
 rights as creating it by hand; if you lack them the server says to propose it in a
 governance tension instead. Over 300 items the create answers at once and finishes in
 the background: re-read the new nest with `nests get <id>` until `templateRun.status`

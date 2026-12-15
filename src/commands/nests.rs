@@ -105,8 +105,9 @@ pub enum NestsCmd {
         /// write request, so --read-only blocks it too.
         #[arg(long, requires = "template")]
         dry_run: bool,
-        /// With a core or registered role --template: keep the role following its
-        /// template.
+        /// With a core or registered role --template: switch on the new role's
+        /// "follow template" setting, as the app's switch does, so the template keeps
+        /// driving the fields it locks instead of them being edited by hand.
         #[arg(long, requires = "template")]
         follow_template: bool,
         /// Due date, ISO format (e.g. 2026-07-01). With --start it is the end of the
