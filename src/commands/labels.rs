@@ -105,6 +105,20 @@ pub enum PersonalCmd {
         #[arg(long)]
         icon: Option<String>,
     },
+    /// Update one of your personal labels: its title, its color, or whether items
+    /// carrying it can be snoozed. `now` and `waiting` are snoozable unless switched
+    /// off here. Pass at least one option.
+    Update {
+        /// The label id as `labels personal list` shows it (e.g. now), or the full id.
+        label_id: String,
+        #[arg(long)]
+        title: Option<String>,
+        #[arg(long)]
+        color: Option<String>,
+        /// Whether items with this label can be snoozed (`nestr snooze`).
+        #[arg(long, value_name = "true|false", action = clap::ArgAction::Set)]
+        snoozable: Option<bool>,
+    },
 }
 
 pub async fn fetch_workspace(
@@ -296,6 +310,43 @@ pub async fn create_personal(client: &NestrClient, body: &Value) -> crate::error
     Ok(data)
 }
 
+/// Body for a personal label update. The API takes only title, color and
+/// snoozable, and refuses an empty body.
+pub fn personal_update_body(
+    title: Option<String>,
+    color: Option<String>,
+    snoozable: Option<bool>,
+) -> Result<Value> {
+    let mut map = serde_json::Map::new();
+    if let Some(t) = title {
+        map.insert("title".into(), t.into());
+    }
+    if let Some(c) = color {
+        map.insert("color".into(), c.into());
+    }
+    if let Some(s) = snoozable {
+        map.insert("snoozable".into(), s.into());
+    }
+    if map.is_empty() {
+        anyhow::bail!(
+            "labels personal update: nothing to change, pass --title, --color or --snoozable"
+        );
+    }
+    Ok(Value::Object(map))
+}
+
+pub async fn update_personal(
+    client: &NestrClient,
+    label_id: &str,
+    body: &Value,
+) -> crate::error::Result<Value> {
+    let raw: Value = client
+        .patch(&format!("/users/me/labels/{label_id}"), body)
+        .await?;
+    let (data, _, _) = unwrap_data(raw);
+    Ok(data)
+}
+
 fn render_labels(data: &Value, output: crate::config::OutputFormat) -> Result<()> {
     match output {
         crate::config::OutputFormat::Json => print_json(data)?,
@@ -305,22 +356,33 @@ fn render_labels(data: &Value, output: crate::config::OutputFormat) -> Result<()
                 render::print_no_results("No labels.");
                 return Ok(());
             }
+            // Personal labels carry `snoozable`; workspace labels don't, and keep their columns.
+            let show_snoozable = labels.iter().any(|l| l.snoozable.is_some());
             let rows: Vec<Vec<String>> = labels
                 .iter()
                 .map(|l| {
-                    vec![
+                    let mut row = vec![
                         l.id.clone(),
                         l.title.clone().unwrap_or_default(),
                         l.shown_color().to_string(),
                         l.shown_icon().to_string(),
                         l.applicable_to.join(","),
-                    ]
+                    ];
+                    if show_snoozable {
+                        row.push(match l.snoozable {
+                            Some(true) => "yes".into(),
+                            Some(false) => "no".into(),
+                            None => String::new(),
+                        });
+                    }
+                    row
                 })
                 .collect();
-            println!(
-                "{}",
-                render::format_table(&["ID", "TITLE", "COLOR", "ICON", "APPLIES TO"], rows)
-            );
+            let mut headers = vec!["ID", "TITLE", "COLOR", "ICON", "APPLIES TO"];
+            if show_snoozable {
+                headers.push("SNOOZABLE");
+            }
+            println!("{}", render::format_table(&headers, rows));
         }
     }
     Ok(())
@@ -507,6 +569,17 @@ pub async fn run(cmd: LabelsCmd, g: &GlobalArgs) -> Result<()> {
                     map.insert("icon".into(), i.into());
                 }
                 let data = create_personal(&client, &Value::Object(map)).await?;
+                render_labels(&Value::Array(vec![data]), cfg.output)?;
+            }
+            PersonalCmd::Update {
+                label_id,
+                title,
+                color,
+                snoozable,
+            } => {
+                safety::enforce_read_only(g.read_only, "labels personal update")?;
+                let body = personal_update_body(title, color, snoozable)?;
+                let data = update_personal(&client, &label_id, &body).await?;
                 render_labels(&Value::Array(vec![data]), cfg.output)?;
             }
         },
