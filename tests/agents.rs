@@ -520,3 +520,102 @@ async fn assistant_and_assignable_conflict() {
     );
     assert!(!out.status.success());
 }
+
+// ── agents usage ──
+
+fn usage_fixture() -> serde_json::Value {
+    let zero = json!({"aiTokens": 0, "inputLlmTokens": 0, "outputLlmTokens": 0, "runs": 0});
+    json!({
+        "month": "2026-11", "asOf": "2026-12-15T09:00:00.000Z", "daysElapsed": 30,
+        "daysInMonth": 30, "perRoleCompleteFrom": "2026-11-03",
+        "dataLag": "Usage is counted when a run finishes.",
+        "roles": [
+            {"roleId": "r1", "roleName": "Bookkeeper", "circleName": "Finance",
+             "aiTokens": 1250, "inputLlmTokens": 400000, "outputLlmTokens": 9000, "runs": 12,
+             "perDay": [{"date": "2026-11-01", "aiTokens": 50}]}
+        ],
+        "otherRoles": {"aiTokens": 300, "inputLlmTokens": 1, "outputLlmTokens": 1, "runs": 2},
+        "noRole": zero,
+        "beforeTracking": {"aiTokens": 20, "inputLlmTokens": 1, "outputLlmTokens": 1, "runs": 1},
+        "workspaceTotal": {"aiTokens": 1570, "inputLlmTokens": 400002, "outputLlmTokens": 9002,
+                           "runs": 15}
+    })
+}
+
+#[tokio::test]
+async fn usage_reads_one_month_for_one_role() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/workspaces/ws1/ai-usage"))
+        .and(wiremock::matchers::query_param("month", "2026-11"))
+        .and(wiremock::matchers::query_param("roleId", "r1"))
+        .and(wiremock::matchers::query_param_is_missing("mine"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"status": "success", "data": usage_fixture()})),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    let client = NestrClient::new(server.uri(), "tok").unwrap();
+    let q = agents::UsageQuery {
+        month: Some("2026-11".into()),
+        role: Some("r1".into()),
+        mine: false,
+    };
+    let data = agents::fetch_usage(&client, "ws1", &q).await.unwrap();
+    assert_eq!(data["roles"][0]["roleId"], "r1");
+    assert_eq!(data["workspaceTotal"]["aiTokens"], 1570);
+}
+
+#[tokio::test]
+async fn usage_sends_no_params_by_default_and_mine_when_asked() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/workspaces/ws1/ai-usage"))
+        .and(wiremock::matchers::query_param_is_missing("month"))
+        .and(wiremock::matchers::query_param_is_missing("roleId"))
+        .and(wiremock::matchers::query_param("mine", "true"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"status": "success", "data": usage_fixture()})),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    let client = NestrClient::new(server.uri(), "tok").unwrap();
+    let q = agents::UsageQuery {
+        mine: true,
+        ..Default::default()
+    };
+    agents::fetch_usage(&client, "ws1", &q).await.unwrap();
+}
+
+#[test]
+fn usage_text_lists_roles_buckets_and_the_total() {
+    let text = agents::usage_text(&usage_fixture());
+    for want in [
+        "2026-11",
+        "Bookkeeper",
+        "Finance",
+        "1250",
+        "Other roles",
+        "Before tracking",
+        "Workspace total",
+        "1570",
+        "2026-11-03",
+        "counted when a run finishes",
+    ] {
+        assert!(text.contains(want), "missing {want}: {text}");
+    }
+    // A bucket with nothing in it is left out.
+    assert!(!text.contains("No role"), "{text}");
+}
+
+#[test]
+fn usage_month_must_be_yyyy_mm() {
+    assert!(agents::parse_month("2026-11").is_ok());
+    for bad in ["2026-13", "2026-1", "26-11", "2026/11", "2026-00"] {
+        assert!(agents::parse_month(bad).is_err(), "{bad} should be refused");
+    }
+}

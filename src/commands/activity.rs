@@ -185,9 +185,15 @@ pub fn parse_depth(s: &str) -> std::result::Result<String, String> {
 
 /// The `before` cursor carried on a `links.next` URL.
 pub fn cursor_from_next(next: &str) -> Option<String> {
+    query_param_of(next, "before")
+}
+
+/// A non-empty query parameter of a `links.next` URL: the cursor a paged list
+/// hands back for its next page.
+pub fn query_param_of(next: &str, key: &str) -> Option<String> {
     let url = url::Url::parse(next).ok()?;
     url.query_pairs()
-        .find(|(k, _)| k == "before")
+        .find(|(k, _)| k == key)
         .map(|(_, v)| v.into_owned())
         .filter(|v| !v.is_empty())
 }

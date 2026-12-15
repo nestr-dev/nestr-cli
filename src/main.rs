@@ -46,6 +46,7 @@ use nestr_cli::config::OutputFormat;
   \x1b[1mroles\x1b[0m      List/manage roles
   \x1b[1musers\x1b[0m      List/manage workspace users (admin)
   \x1b[1mgroups\x1b[0m     List/manage groups (admin)
+  \x1b[1mtemplates\x1b[0m  List templates; capture an item as one
 
 \x1b[1m\x1b[4mGovernance:\x1b[0m
   \x1b[1mtensions\x1b[0m   Governance tensions: propose, vote, enact
@@ -225,6 +226,11 @@ enum Commands {
         #[command(subcommand)]
         cmd: nestr_cli::commands::groups::GroupsCmd,
     },
+    /// Templates: what a nest offers, and capturing an item as one.
+    Templates {
+        #[command(subcommand)]
+        cmd: nestr_cli::commands::templates::TemplatesCmd,
+    },
     /// Governance tensions (propose, vote, enact).
     Tensions {
         #[command(subcommand)]
@@ -354,6 +360,7 @@ async fn run() -> anyhow::Result<()> {
         Commands::Roles { cmd } => roles::run(cmd, &g).await,
         Commands::Users { cmd } => users::run(cmd, &g).await,
         Commands::Groups { cmd } => groups::run(cmd, &g).await,
+        Commands::Templates { cmd } => nestr_cli::commands::templates::run(cmd, &g).await,
         Commands::Tensions { cmd } => tensions::run(cmd, &g).await,
         Commands::Links { cmd } => links::run(cmd, &g).await,
         Commands::Hints(args) => nestr_cli::commands::hints::run(args, &g).await,

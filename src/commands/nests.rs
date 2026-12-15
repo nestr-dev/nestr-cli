@@ -66,11 +66,12 @@ pub enum NestsCmd {
         #[arg(long, value_parser = SEVERITIES, requires = "hints")]
         min_severity: Option<String>,
     },
-    /// Create a nest.
+    /// Create a nest, or one from a template with --template.
     Create {
-        /// The nest's name — what shows in lists.
-        #[arg(long)]
-        title: String,
+        /// The nest's name — what shows in lists. Optional with --template, which
+        /// uses the template's title unless you give one.
+        #[arg(long, required_unless_present = "template")]
+        title: Option<String>,
         /// Parent nest id. Makes this a child/subtask of that nest (omit for a top-level nest).
         #[arg(long)]
         parent: Option<String>,
@@ -90,8 +91,25 @@ pub enum NestsCmd {
         /// attaches it automatically when you omit labels; pass it to be explicit).
         /// Repeatable, but at most one prime label (others may be free-form, e.g. urgent).
         /// Exception: `userstory` implies `project`, so that pair is accepted.
-        #[arg(long = "label")]
+        /// With --template the labels come from the template, so --label is refused.
+        #[arg(long = "label", conflicts_with = "template")]
         labels: Vec<String>,
+        /// Create it from a template: an id from `nestr templates list <parent>`, or a
+        /// core role key (circle_lead, secretary, facilitator, rep_link). Needs
+        /// --parent. If you may not create it directly (a role or circle outside your
+        /// rights), propose it in a governance tension instead. Over 300 items it
+        /// finishes in the background: check with `nestr nests get <id>`.
+        #[arg(long, value_name = "TEMPLATE_ID", requires = "parent")]
+        template: Option<String>,
+        /// With --template: report what would be created and write nothing. Still a
+        /// write request, so --read-only blocks it too.
+        #[arg(long, requires = "template")]
+        dry_run: bool,
+        /// With a core or registered role --template: switch on the new role's
+        /// "follow template" setting, as the app's switch does, so the template keeps
+        /// driving the fields it locks instead of them being edited by hand.
+        #[arg(long, requires = "template")]
+        follow_template: bool,
         /// Due date, ISO format (e.g. 2026-07-01). With --start it is the end of the
         /// span (a meeting's finish, a span's last day); without one, the deadline.
         #[arg(long)]
@@ -221,6 +239,10 @@ pub enum NestsCmd {
     /// Activity on a nest and everything beneath it, newest first. --since reads back
     /// to an entry; --follow keeps polling and prints new entries as JSON lines.
     Activity(crate::commands::activity::NestActivityArgs),
+    /// Who the members of a nest are, with names, and how many. For a circle: everyone
+    /// filling a role in it plus the lead and rep links of its direct sub-circles. For
+    /// any other nest: the people it is assigned to (for a role, its fillers).
+    Members(crate::commands::members::MembersArgs),
     /// Files attached to a nest (or a comment).
     Files {
         #[command(subcommand)]
@@ -419,7 +441,7 @@ pub fn parse_field_args(pairs: &[String]) -> crate::error::Result<serde_json::Ma
 /// testable without a client. Optional fields are omitted (not sent as null/empty).
 #[allow(clippy::too_many_arguments)]
 pub fn create_body(
-    title: String,
+    title: Option<String>,
     parent: Option<String>,
     purpose: Option<String>,
     description: Option<String>,
@@ -429,7 +451,9 @@ pub fn create_body(
     fields: &serde_json::Map<String, Value>,
 ) -> Value {
     let mut body = serde_json::Map::new();
-    body.insert("title".into(), title.into());
+    if let Some(t) = title {
+        body.insert("title".into(), t.into());
+    }
     if let Some(p) = parent {
         body.insert("parentId".into(), p.into());
     }
@@ -724,6 +748,9 @@ pub async fn run(cmd: NestsCmd, g: &GlobalArgs) -> Result<()> {
             purpose,
             description,
             labels,
+            template,
+            dry_run,
+            follow_template,
             due,
             start,
             all_day,
@@ -750,6 +777,13 @@ pub async fn run(cmd: NestsCmd, g: &GlobalArgs) -> Result<()> {
             apply_proxy_assign(&mut body, proxy_assign, false);
             if let Some(c) = completed {
                 body["completed"] = c.into();
+            }
+            if let Some(t) = template {
+                use crate::commands::templates;
+                templates::apply_template_keys(&mut body, &t, follow_template, dry_run);
+                let outcome = templates::create(&client, &body, dry_run).await?;
+                templates::output_outcome(&outcome, &cfg.host, cfg.output)?;
+                return Ok(());
             }
             let data = create_nest(&client, &body).await?;
             render::output_nest_detail(&data, &cfg.host, cfg.output)?;
@@ -821,6 +855,7 @@ pub async fn run(cmd: NestsCmd, g: &GlobalArgs) -> Result<()> {
         NestsCmd::Activity(args) => {
             crate::commands::activity::run_nest(args, &cfg, &client).await?
         }
+        NestsCmd::Members(args) => crate::commands::members::run(args, &cfg, &client).await?,
         NestsCmd::Files { cmd } => crate::commands::files::run(cmd, &cfg, &client, g).await?,
         NestsCmd::Label { cmd } => {
             safety::enforce_read_only(g.read_only, "nests label")?;

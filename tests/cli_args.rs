@@ -352,3 +352,89 @@ fn users_labels_activity_points_to_labels_activity() {
     let help = run(&["users", "labels", "--help"]);
     assert!(!String::from_utf8_lossy(&help.stdout).contains("activity"));
 }
+
+fn assert_usage_error(args: &[&str]) {
+    let out = run(args);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "expected {args:?} to be refused by clap, got: {stderr}"
+    );
+}
+
+#[test]
+fn nests_create_title_is_optional_only_with_a_template() {
+    assert_usage_error(&["nests", "create", "--parent", "c1"]);
+    assert_parses(&["nests", "create", "--parent", "c1", "--template", "t1"]);
+    assert_parses(&["nests", "create", "--title", "Task"]);
+}
+
+#[test]
+fn nests_create_template_needs_a_parent_and_no_labels() {
+    assert_usage_error(&["nests", "create", "--template", "t1"]);
+    assert_usage_error(&[
+        "nests",
+        "create",
+        "--parent",
+        "c1",
+        "--template",
+        "t1",
+        "--label",
+        "role",
+    ]);
+}
+
+#[test]
+fn nests_create_dry_run_and_follow_template_need_a_template() {
+    assert_usage_error(&["nests", "create", "--title", "T", "--dry-run"]);
+    assert_usage_error(&["nests", "create", "--title", "T", "--follow-template"]);
+    assert_parses(&[
+        "nests",
+        "create",
+        "--parent",
+        "c1",
+        "--template",
+        "facilitator",
+        "--follow-template",
+        "--dry-run",
+    ]);
+}
+
+#[test]
+fn nests_members_after_conflicts_with_all_and_limit_is_capped() {
+    assert_usage_error(&["nests", "members", "c1", "--all", "--after", "u2"]);
+    assert_usage_error(&["nests", "members", "c1", "--limit", "501"]);
+    assert_parses(&[
+        "nests",
+        "members",
+        "c1",
+        "--include-sub-circles",
+        "--include-suspended",
+        "--limit",
+        "500",
+    ]);
+}
+
+#[test]
+fn templates_capture_needs_into() {
+    assert_usage_error(&["templates", "capture", "item1"]);
+    assert_parses(&[
+        "templates",
+        "capture",
+        "item1",
+        "--into",
+        "ws1",
+        "--governance-only",
+        "--include-users",
+        "--include-comments",
+        "--dry-run",
+    ]);
+}
+
+#[test]
+fn agents_usage_month_is_checked_and_role_conflicts_with_mine() {
+    assert_usage_error(&["agents", "usage", "--month", "2026-13"]);
+    assert_usage_error(&["agents", "usage", "--role", "r1", "--mine"]);
+    assert_parses(&["agents", "usage", "--month", "2026-11", "--role", "r1"]);
+}
