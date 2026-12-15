@@ -176,6 +176,8 @@ impl NestrClient {
         if let Some(agent) = crate::safety::agent_name() {
             headers.insert("X-Client-Agent", header::HeaderValue::from_static(agent));
         }
+        // Ring provider: no post-quantum key exchange, and since rustls 0.23.48 it offers P-384 before X25519; moving to aws-lc-rs is a later option.
+        #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
         let inner = Client::builder()
             .default_headers(headers)

@@ -271,6 +271,8 @@ async fn main() {
     // provider must be installed before any reqwest client is constructed.
     // oauth.rs builds its own client during token exchange/refresh (before any
     // NestrClient exists), so install here at startup. Idempotent: first wins.
+    // Ring provider: no post-quantum key exchange, and since rustls 0.23.48 it offers P-384 before X25519; moving to aws-lc-rs is a later option.
+    #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
     if let Err(e) = run().await {
         eprintln!("Error: {e:#}");
