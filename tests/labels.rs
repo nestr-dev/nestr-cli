@@ -1,6 +1,6 @@
 use nestr_cli::api_client::NestrClient;
 use nestr_cli::commands::labels;
-use wiremock::matchers::{method, path};
+use wiremock::matchers::{body_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 #[tokio::test]
@@ -411,4 +411,92 @@ fn label_activity_takes_a_label_and_an_optional_user() {
     }
     assert!(Cli::try_parse_from(["nestr", "activity"]).is_err());
     assert!(Cli::try_parse_from(["nestr", "activity", "legal_rep", "--limit", "101"]).is_err());
+}
+
+// ---- the binary -------------------------------------------------------------
+
+/// A NESTR_HOME holding a file-stored profile pointed at `server` (paths under `/api`).
+fn profile_home(server: &MockServer) -> tempfile::TempDir {
+    let home = tempfile::tempdir().unwrap();
+    let profiles = home.path().join(".nestr").join("profiles");
+    std::fs::create_dir_all(&profiles).unwrap();
+    std::fs::write(
+        profiles.join("default.toml"),
+        format!(
+            "auth = \"api_key\"\ncredential_storage = \"file\"\nhost = \"{}\"\n\
+             workspace_id = \"ws1\"\napi_key = \"test-key\"\n",
+            server.uri()
+        ),
+    )
+    .unwrap();
+    home
+}
+
+struct Out {
+    ok: bool,
+    stdout: String,
+    stderr: String,
+}
+
+/// Run `nestr <args>` against that profile, as an agent (so prompts never block).
+async fn nestr(home: &tempfile::TempDir, args: &[&str]) -> Out {
+    let out = tokio::process::Command::new(env!("CARGO_BIN_EXE_nestr"))
+        .args(args)
+        .env("NESTR_HOME", home.path())
+        .env("NESTR_AGENT_MODE", "1")
+        .env_remove("NESTR_API_KEY")
+        .env_remove("NESTR_HOST")
+        .env_remove("NESTR_PROFILE")
+        .env_remove("NESTR_READ_ONLY")
+        .output()
+        .await
+        .unwrap();
+    Out {
+        ok: out.status.success(),
+        stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+    }
+}
+
+fn ok(data: serde_json::Value) -> ResponseTemplate {
+    ResponseTemplate::new(200)
+        .set_body_json(serde_json::json!({ "status": "success", "data": data }))
+}
+
+#[tokio::test]
+async fn labels_personal_update_patches_only_what_was_given() {
+    let server = MockServer::start().await;
+    Mock::given(method("PATCH"))
+        .and(path("/api/users/me/labels/now"))
+        .and(body_json(serde_json::json!({ "snoozable": false })))
+        .respond_with(ok(
+            serde_json::json!({ "_id": "now", "title": "Now", "snoozable": false }),
+        ))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let home = profile_home(&server);
+    let out = nestr(
+        &home,
+        &[
+            "labels",
+            "personal",
+            "update",
+            "now",
+            "--snoozable",
+            "false",
+        ],
+    )
+    .await;
+    assert!(out.ok, "{}", out.stderr);
+    assert!(out.stdout.contains("SNOOZABLE"), "{}", out.stdout);
+    assert!(out.stdout.contains("no"), "{}", out.stdout);
+
+    let empty = nestr(&home, &["labels", "personal", "update", "now"]).await;
+    assert!(!empty.ok);
+    assert!(
+        empty.stderr.contains("nothing to change"),
+        "{}",
+        empty.stderr
+    );
 }

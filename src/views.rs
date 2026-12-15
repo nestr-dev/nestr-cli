@@ -103,6 +103,9 @@ pub struct LabelView {
     /// Colour and icon as a single-label read (and an edit) returns them.
     #[serde(default, deserialize_with = "null_as_default")]
     pub display: LabelDisplay,
+    /// Personal labels only: whether items carrying it can be snoozed.
+    #[serde(default)]
+    pub snoozable: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]

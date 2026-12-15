@@ -2,7 +2,7 @@
 
 A fast, composable command-line interface for [Nestr](https://nestr.io) — built for terminal users and AI agents.
 
-`nestr` puts the whole Nestr surface in your shell: auth & profiles, the everyday loop (search, nests, comments, inbox, plan, work), direct messages and support queues, org & people, governance tensions, graph links, insights, export, webhooks, and agents & connectors. Every command speaks `-o json` for piping to `jq`, honours `--read-only`, and runs non-interactively under `--yes` for scripts and agents.
+`nestr` puts the whole Nestr surface in your shell: auth & profiles, the everyday loop (search, nests, comments, inbox, plan, waiting, due, snooze, work), direct messages and support queues, org & people, governance tensions, graph links, insights, export, webhooks, and agents & connectors. Every command speaks `-o json` for piping to `jq`, honours `--read-only`, and runs non-interactively under `--yes` for scripts and agents.
 
 ## Install
 
@@ -78,6 +78,7 @@ nestr search "spec"           # find nests across the workspace
 nestr nests get <id>          # read a nest (add -o json to pipe to jq)
 nestr inbox create "Follow up with supplier"
 nestr plan today              # what's on today's plan
+nestr due                     # what's overdue, due or snoozed
 nestr work                    # open projects + todos
 ```
 
@@ -104,6 +105,7 @@ Besides your request, every API call carries three identifying headers: `User-Ag
 | `auth`, `profiles`, `me` | authenticate, switch profiles, show identity |
 | `search`, `nests`, `comments` | find and read/edit nests and their files; discuss |
 | `inbox`, `plan`, `work`, `activity` | capture, plan the day, open work, recent activity |
+| `waiting`, `due`, `snooze`, `unsnooze`, `scheduled` | your Waiting and Due lists, snoozing, scheduled label changes |
 | `notifications`, `labels`, `projects` | stay current, manage labels and read a people label's audit trail, list projects |
 | `dm`, `queues` | direct messages, support queues |
 | `tensions` | governance: propose → consent → enact |

@@ -4,11 +4,14 @@ use serde_json::Value;
 
 use crate::api_client::{unwrap_data, NestrClient};
 use crate::commands::{resolve_client, GlobalArgs};
+use crate::config::OutputFormat;
 use crate::{render, safety};
 
 #[derive(Subcommand)]
 pub enum PlanCmd {
-    /// Show today's plan (nests labelled `now`).
+    /// Show today's plan (nests labelled `now`). It is what you chose for today: a due
+    /// date never puts an item here (`nestr due` lists those). To take an item off
+    /// until a later day, `nestr snooze` it rather than removing it.
     Today,
     /// Add nests to today's plan.
     Add {
@@ -23,9 +26,30 @@ pub enum PlanCmd {
 }
 
 pub async fn fetch_today(client: &NestrClient) -> crate::error::Result<Value> {
+    Ok(fetch_today_with_due(client).await?.0)
+}
+
+/// Today's plan plus `dueOrOverdue`: how many of your open todos and projects are
+/// due today or overdue. A due date never puts an item on Today, so the count is
+/// only mentioned, never added. Left out for tokens limited to specific nests.
+pub async fn fetch_today_with_due(
+    client: &NestrClient,
+) -> crate::error::Result<(Value, Option<u64>)> {
     let raw: Value = client.get("/users/me/today", &[]).await?;
+    let due = raw.get("dueOrOverdue").and_then(Value::as_u64);
     let (data, _, _) = unwrap_data(raw);
-    Ok(data)
+    Ok((data, due))
+}
+
+/// The line `plan today` adds when something is due or overdue.
+pub fn due_note(due: Option<u64>) -> Option<String> {
+    match due {
+        Some(n) if n > 0 => Some(format!(
+            "{n} of your items are due today or overdue: `nestr due` lists them. A due date \
+             never puts an item on Today."
+        )),
+        _ => None,
+    }
 }
 
 /// Add (`add=true`) or remove the personal `now` label on one nest.
@@ -42,8 +66,20 @@ pub async fn run(cmd: PlanCmd, g: &GlobalArgs) -> Result<()> {
     let (cfg, client) = resolve_client(g).await?;
     match cmd {
         PlanCmd::Today => {
-            let data = fetch_today(&client).await?;
+            let (data, due) = fetch_today_with_due(&client).await?;
             render::output_nests(&data, None, cfg.output, false)?;
+            // On stderr, so stdout stays the plan: a line in text, one JSON object in json.
+            if let Some(note) = due_note(due) {
+                match cfg.output {
+                    OutputFormat::Json => {
+                        eprintln!(
+                            "{}",
+                            serde_json::json!({ "dueOrOverdue": due, "note": note })
+                        )
+                    }
+                    OutputFormat::Text => eprintln!("{note}"),
+                }
+            }
         }
         PlanCmd::Add { ids } => {
             safety::enforce_read_only(g.read_only, "plan add")?;

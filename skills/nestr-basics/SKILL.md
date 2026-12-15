@@ -1,6 +1,6 @@
 ---
 name: nestr-basics
-description: Use when working with Nestr from the terminal — searching and reading nests, creating projects and subtasks, capturing to the inbox, planning the day, posting comments and updates, direct messages and support queues, and checking notifications and your open work. The everyday `nestr` CLI loop for an individual contributor.
+description: Use when working with Nestr from the terminal — searching and reading nests, creating projects and subtasks, capturing to the inbox, planning the day (Today, Waiting, Due and snoozing), posting comments and updates, direct messages and support queues, and checking notifications and your open work. The everyday `nestr` CLI loop for an individual contributor.
 ---
 
 # Nestr Basics
@@ -79,6 +79,51 @@ nestr inbox move <id> before <otherId>   # move one inbox item (before | after)
 nestr plan add <id>                      # put a nest on today's plan
 nestr plan today                         # see today's plan
 ```
+
+### Today, Waiting, Due and snoozing
+
+You have three personal lists. They span all your workspaces and need an OAuth login
+(`nestr auth login`); a workspace API key is refused.
+
+| List | What is on it | Read it | Change it |
+|---|---|---|---|
+| **Today** | what you chose to do today: your `now` label | `nestr plan today` | `nestr plan add` / `plan remove` |
+| **Waiting** | what you wait on others for: your `waiting` label, your open projects with status Waiting, your sent proposals | `nestr waiting` | `nestr nests label add <id> waiting` |
+| **Due** | overdue, due and snoozed items, soonest first | `nestr due` | follows due dates and snoozes |
+
+```bash
+nestr waiting                                    # what you are waiting on
+nestr due                                        # overdue, due today, later, snoozed
+nestr due --reason snoozed                       # just what you snoozed (overdue | due | snoozed)
+nestr snooze <id> --until 2026-12-21             # off Today/Waiting now, back on that day
+nestr snooze <id> --until 2026-12-21 --label waiting   # say which list when it is on both
+nestr unsnooze <id>                              # end the snooze now: it is back on its list
+nestr scheduled list                             # pending snoozes and other scheduled changes
+nestr scheduled move <changeId> --at 2026-12-28  # bring it back on another day
+nestr scheduled cancel <changeId> --yes          # drop the snooze: it stays OFF its list
+```
+
+- **A due date never puts an item on Today**, and you never move one to hide an item. A
+  due date is a deadline others may rely on. `plan today` says on stderr how many items
+  are due or overdue; `nestr due` lists them. Add them to Today only when asked.
+- **Snooze, don't reschedule.** "Not today", "bring it back Monday" and "remind me next
+  week" mean `nestr snooze`. The label the item carries (`now` or `waiting`) comes off
+  now and goes back on at the start of that day in your time zone. `--until` takes
+  `YYYY-MM-DD`, after today; work out "Monday" before calling. Without `--label` it uses
+  whichever of `now`/`waiting` the item carries.
+- **Apply versus cancel is the one to get right.** `unsnooze` (or `scheduled apply`)
+  brings the item back now. `scheduled cancel` drops the snooze and the item **stays off**
+  its list. "Unsnooze", "I want it back now" and "clear the snooze" all mean apply.
+- `unsnooze <id>` takes a nest or a change id. When a nest has several pending snoozes
+  it lists them and asks for the change id instead of guessing.
+- An item that did not come back may have a failed change (you lost access, say):
+  `nestr scheduled list --status failed --nest <id>` shows it with the reason.
+- `nestr scheduled add <id> --op add --label now --at <day>` puts an item on Today on a
+  future day without snoozing it; `--op remove` takes a label off on that day. Scheduling
+  the same nest, op and label again moves the existing change.
+- `now` and `waiting` can be snoozed unless you switched that off; any other personal label
+  only when marked snoozable: `nestr labels personal update <labelId> --snoozable true`
+  (`labels personal list` shows the flag).
 
 ## Create projects, todos & subtasks
 
@@ -287,6 +332,6 @@ nestr nests activity <id> --follow --interval 60   # poll; one JSON line per new
 
 ## Safety
 
-Destructive commands (`nests delete`, `nests recurrence skip`/`delete-series`, `comments delete`, `nests files delete`) ask for confirmation;
+Destructive commands (`nests delete`, `nests recurrence skip`/`delete-series`, `comments delete`, `nests files delete`, `scheduled cancel`) ask for confirmation;
 pass `--yes` to skip it (required in agent/non-interactive contexts). Use
 `--read-only` to hard-block every write.

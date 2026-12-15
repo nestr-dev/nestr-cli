@@ -24,6 +24,7 @@ pub mod projects;
 pub mod queues;
 pub mod recurrence;
 pub mod roles;
+pub mod scheduled;
 pub mod search;
 pub mod series;
 pub mod tensions;

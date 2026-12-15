@@ -2,8 +2,8 @@ use clap::{Parser, Subcommand};
 
 use nestr_cli::commands::{
     agents, auth, circles, comments, connectors, dm, export, groups, inbox, insights, labels,
-    links, me, nests, notifications, plan, profiles, projects, queues, roles, search, tensions,
-    users, webhooks, work, workspaces,
+    links, me, nests, notifications, plan, profiles, projects, queues, roles, scheduled, search,
+    tensions, users, webhooks, work, workspaces,
 };
 use nestr_cli::config::OutputFormat;
 
@@ -28,6 +28,11 @@ use nestr_cli::config::OutputFormat;
   \x1b[1mcomments\x1b[0m   List, add, edit, delete comments
   \x1b[1minbox\x1b[0m      Capture and manage inbox items
   \x1b[1mplan\x1b[0m       Show/manage today's plan
+  \x1b[1mwaiting\x1b[0m    What you are waiting on others for
+  \x1b[1mdue\x1b[0m        What is overdue, due or snoozed
+  \x1b[1msnooze\x1b[0m     Take an item off Today/Waiting until a day
+  \x1b[1munsnooze\x1b[0m   End a snooze now: the item is back on its list
+  \x1b[1mscheduled\x1b[0m  Scheduled label changes (snoozes included)
   \x1b[1mnotifications\x1b[0m  List and clear notifications
   \x1b[1mdm\x1b[0m         Direct messages: list, read, post, close
   \x1b[1mqueues\x1b[0m     Support queues and their threads
@@ -149,6 +154,22 @@ enum Commands {
     Plan {
         #[command(subcommand)]
         cmd: nestr_cli::commands::plan::PlanCmd,
+    },
+    /// Your Waiting list: what you are waiting on others for (OAuth login only).
+    Waiting,
+    /// Your Due list: overdue, due and snoozed items, soonest first (OAuth login only).
+    /// A due date never puts an item on Today.
+    Due(nestr_cli::commands::scheduled::DueArgs),
+    /// Snooze an item off Today or Waiting until a day; it comes back on its own.
+    /// A snooze is a scheduled change, never a due-date move (OAuth login only).
+    Snooze(nestr_cli::commands::scheduled::SnoozeArgs),
+    /// End a snooze now: the label goes back on and the item returns to its list.
+    Unsnooze(nestr_cli::commands::scheduled::UnsnoozeArgs),
+    /// Scheduled label changes, snoozes included: list, add, move, apply, cancel
+    /// (OAuth login only).
+    Scheduled {
+        #[command(subcommand)]
+        cmd: nestr_cli::commands::scheduled::ScheduledCmd,
     },
     /// Your notifications.
     Notifications {
@@ -316,6 +337,11 @@ async fn run() -> anyhow::Result<()> {
         Commands::Comments { cmd } => comments::run(cmd, &g).await,
         Commands::Inbox { cmd } => inbox::run(cmd, &g).await,
         Commands::Plan { cmd } => plan::run(cmd, &g).await,
+        Commands::Waiting => scheduled::run_waiting(&g).await,
+        Commands::Due(args) => scheduled::run_due(args, &g).await,
+        Commands::Snooze(args) => scheduled::run_snooze(args, &g).await,
+        Commands::Unsnooze(args) => scheduled::run_unsnooze(args, &g).await,
+        Commands::Scheduled { cmd } => scheduled::run_scheduled(cmd, &g).await,
         Commands::Notifications { cmd } => notifications::run(cmd, &g).await,
         Commands::Dm { cmd } => dm::run(cmd, &g).await,
         Commands::Queues { cmd } => queues::run(cmd, &g).await,
