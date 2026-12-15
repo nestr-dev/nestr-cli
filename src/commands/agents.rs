@@ -157,7 +157,10 @@ pub fn usage_text(data: &Value) -> String {
         ("noRole", "No role"),
         ("beforeTracking", "Before tracking"),
     ] {
-        if let Some(v) = data.get(key).filter(|v| count(v, "runs") > 0) {
+        if let Some(v) = data
+            .get(key)
+            .filter(|v| count(v, "runs") > 0 || count(v, "aiTokens") > 0)
+        {
             rows.push(usage_row(label, "", v));
         }
     }

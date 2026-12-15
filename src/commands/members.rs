@@ -154,17 +154,22 @@ fn str_at<'a>(v: &'a Value, keys: &[&str]) -> &'a str {
 }
 
 /// Whether a member is suspended in the workspace the list was read in: the
-/// server puts `suspended` in `workspaces[<id>]` for that workspace.
-fn is_suspended(user: &Value) -> bool {
-    user.get("workspaces")
-        .and_then(Value::as_object)
-        .is_some_and(|ws| {
-            ws.values().any(|roles| {
-                roles
-                    .as_array()
-                    .is_some_and(|r| r.iter().any(|x| x == "suspended"))
-            })
-        })
+/// server puts `suspended` in `workspaces[<id>]` for that workspace. When the
+/// active workspace is known and the reply has its entry, only that entry counts;
+/// otherwise the reply's single entry (the nest's own workspace) does.
+fn is_suspended(user: &Value, workspace: Option<&str>) -> bool {
+    let Some(ws) = user.get("workspaces").and_then(Value::as_object) else {
+        return false;
+    };
+    let has_suspended = |roles: &Value| {
+        roles
+            .as_array()
+            .is_some_and(|r| r.iter().any(|x| x == "suspended"))
+    };
+    match workspace.and_then(|id| ws.get(id)) {
+        Some(roles) => has_suspended(roles),
+        None => ws.values().any(has_suspended),
+    }
 }
 
 fn plural(n: u64, one: &str, many: &str) -> String {
@@ -173,7 +178,12 @@ fn plural(n: u64, one: &str, many: &str) -> String {
 
 /// The text view: a table of names and a footer with the count, what kind of
 /// members these are, and how to read on when there are more.
-pub fn members_text(users: &[Value], meta: Option<&Value>, next: Option<&str>) -> String {
+pub fn members_text(
+    users: &[Value],
+    meta: Option<&Value>,
+    next: Option<&str>,
+    workspace: Option<&str>,
+) -> String {
     let source = meta.map(|m| str_at(m, &["source"])).unwrap_or("");
     let total = meta
         .and_then(|m| m.get("total"))
@@ -205,7 +215,7 @@ pub fn members_text(users: &[Value], meta: Option<&Value>, next: Option<&str>) -
             if u.get("bot").and_then(Value::as_bool) == Some(true) {
                 note.push("bot");
             }
-            if is_suspended(u) {
+            if is_suspended(u, workspace) {
                 note.push("suspended");
             }
             vec![
@@ -246,8 +256,9 @@ fn output(
     users: &[Value],
     meta: Option<Value>,
     next: Option<&str>,
-    format: OutputFormat,
+    cfg: &ResolvedConfig,
 ) -> Result<()> {
+    let format = cfg.output;
     match format {
         OutputFormat::Json => {
             render::print_json(&Value::Array(users.to_vec()))?;
@@ -261,7 +272,10 @@ fn output(
             );
             render::emit_meta(Some(&Value::Object(m)), format);
         }
-        OutputFormat::Text => println!("{}", members_text(users, meta.as_ref(), next)),
+        OutputFormat::Text => {
+            let ws = Some(cfg.workspace_id.as_str()).filter(|w| !w.is_empty());
+            println!("{}", members_text(users, meta.as_ref(), next, ws))
+        }
     }
     Ok(())
 }
@@ -285,9 +299,9 @@ pub async fn run(args: MembersArgs, cfg: &ResolvedConfig, client: &NestrClient) 
                 .yellow()
             );
         }
-        output(&all.users, all.meta, None, cfg.output)
+        output(&all.users, all.meta, None, cfg)
     } else {
         let page = fetch_page(client, &args.id, &q, args.after.as_deref()).await?;
-        output(&page.users, page.meta, page.next.as_deref(), cfg.output)
+        output(&page.users, page.meta, page.next.as_deref(), cfg)
     }
 }

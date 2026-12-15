@@ -137,7 +137,7 @@ fn members_text_shows_names_total_and_the_next_cursor() {
     let users = vec![user("u1", "Ada Example"), user("u2", "Bo Example")];
     let meta = json!({"source": "circle", "total": 3, "count": 2, "has_more": true,
                       "includeSubCircles": false});
-    let text = members::members_text(&users, Some(&meta), Some("u2"));
+    let text = members::members_text(&users, Some(&meta), Some("u2"), None);
     assert!(text.contains("Ada Example"), "{text}");
     assert!(text.contains("Bo Example"), "{text}");
     assert!(text.contains("2 of 3 circle members"), "{text}");
@@ -149,7 +149,7 @@ fn members_text_marks_suspended_members_and_names_assignees() {
     let mut suspended = user("u1", "Ada Example");
     suspended["workspaces"] = json!({"ws1": ["suspended"]});
     let meta = json!({"source": "users", "total": 1, "count": 1, "has_more": false});
-    let text = members::members_text(&[suspended], Some(&meta), None);
+    let text = members::members_text(&[suspended], Some(&meta), None, None);
     assert!(text.contains("suspended"), "{text}");
     assert!(text.contains("1 assignee"), "{text}");
     assert!(!text.contains("--after"), "{text}");
@@ -158,6 +158,17 @@ fn members_text_marks_suspended_members_and_names_assignees() {
 #[test]
 fn members_text_says_when_there_are_none() {
     let meta = json!({"source": "circle", "total": 0, "count": 0, "has_more": false});
-    let text = members::members_text(&[], Some(&meta), None);
+    let text = members::members_text(&[], Some(&meta), None, None);
     assert!(text.contains("no members"), "{text}");
+}
+
+#[test]
+fn members_text_reads_suspension_for_the_active_workspace_only() {
+    let mut u = user("u1", "Ada Example");
+    u["workspaces"] = json!({"ws1": ["member"], "ws2": ["suspended"]});
+    let meta = json!({"source": "circle", "total": 1, "count": 1, "has_more": false});
+    let text = members::members_text(&[u.clone()], Some(&meta), None, Some("ws1"));
+    assert!(!text.contains("suspended"), "{text}");
+    let text = members::members_text(&[u], Some(&meta), None, Some("ws2"));
+    assert!(text.contains("suspended"), "{text}");
 }
