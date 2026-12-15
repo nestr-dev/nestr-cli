@@ -66,6 +66,12 @@ run - "auth status" auth status
 run - "me" me
 run - "search" search "a" --limit 3
 run - "inbox list" inbox list
+# The personal lists need a user login; a workspace API key is refused cleanly.
+personal='permission denied'
+run "$newer|$personal" "waiting" waiting
+run "$newer|$personal" "due" due
+run "$newer|$personal" "scheduled list" scheduled list
+run "$newer|$personal" "labels personal list" labels personal list
 run - "labels list" labels list
 run - "agents list" agents list
 run "$insights" "insights list" insights list
