@@ -171,16 +171,16 @@ async fn cancel_deletes_the_change() {
     let data = scheduled::cancel_change(&client, "c1").await.unwrap();
     let msg = scheduled::cancelled_message(&data);
     assert!(msg.contains("stays off its list"), "{msg}");
+    assert!(msg.contains("nestr nests label add n1 waiting"), "{msg}");
 }
 
 // ---- library: the rules -------------------------------------------------------
 
 #[test]
 fn until_takes_only_an_iso_day() {
-    assert_eq!(
-        scheduled::parse_iso_day("2026-12-21").unwrap(),
-        "2026-12-21"
-    );
+    for good in ["2026-12-21", "2028-02-29", "2000-02-29", "2026-04-30"] {
+        assert_eq!(scheduled::parse_iso_day(good).unwrap(), good);
+    }
     for bad in [
         "2026-12-21T00:00:00Z",
         "21-12-2026",
@@ -188,6 +188,9 @@ fn until_takes_only_an_iso_day() {
         "2026-12-32",
         "tomorrow",
         "2026-1-01",
+        "2026-02-29",
+        "2026-04-31",
+        "2100-02-29",
     ] {
         assert!(scheduled::parse_iso_day(bad).is_err(), "{bad}");
     }

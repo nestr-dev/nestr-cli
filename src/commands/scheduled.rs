@@ -166,7 +166,15 @@ pub fn parse_iso_day(s: &str) -> std::result::Result<String, String> {
             .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit());
     let month: u32 = s.get(5..7).and_then(|m| m.parse().ok()).unwrap_or(0);
     let day: u32 = s.get(8..10).and_then(|d| d.parse().ok()).unwrap_or(0);
-    if shaped && (1..=12).contains(&month) && (1..=31).contains(&day) {
+    let year: u32 = s.get(..4).and_then(|y| y.parse().ok()).unwrap_or(0);
+    let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
+    let days_in_month = match month {
+        2 if leap => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    };
+    if shaped && (1..=12).contains(&month) && (1..=days_in_month).contains(&day) {
         Ok(s.to_string())
     } else {
         Err(format!("'{s}' is not a day: use YYYY-MM-DD"))
@@ -438,6 +446,7 @@ pub fn cancelled_message(change: &Value) -> String {
     if s(change, "op") == "addLabel" {
         let readd = match label.as_str() {
             "now" => format!(" (`nestr plan add {nest}`)"),
+            "waiting" => format!(" (`nestr nests label add {nest} waiting`)"),
             _ => String::new(),
         };
         format!(
