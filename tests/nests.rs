@@ -104,7 +104,7 @@ async fn resolve_assignees_expands_me_to_current_user_id() {
 #[test]
 fn create_body_maps_fields_and_assigns_users() {
     let body = nests::create_body(
-        "bsv-eu-dr-01".into(),
+        Some("bsv-eu-dr-01".into()),
         Some("role1".into()),
         None,
         Some("details".into()),
@@ -127,7 +127,7 @@ fn create_body_maps_fields_and_assigns_users() {
 #[test]
 fn create_body_omits_users_and_optionals_when_absent() {
     let body = nests::create_body(
-        "Loose todo".into(),
+        Some("Loose todo".into()),
         None,
         None,
         None,
@@ -417,7 +417,7 @@ fn create_body_includes_fields_object() {
     ])
     .unwrap();
     let body = nests::create_body(
-        "Sprint 12".into(),
+        Some("Sprint 12".into()),
         Some("circle1".into()),
         None,
         None,
@@ -438,7 +438,7 @@ fn create_body_includes_fields_object() {
 #[test]
 fn create_body_omits_fields_when_absent() {
     let body = nests::create_body(
-        "Loose todo".into(),
+        Some("Loose todo".into()),
         None,
         None,
         None,

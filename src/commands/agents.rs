@@ -53,6 +53,150 @@ pub enum AgentsCmd {
         #[command(subcommand)]
         cmd: ModeCmd,
     },
+    /// AI usage per role for one calendar month (UTC), in AI tokens (the credit
+    /// unit, 1000 per US dollar). Circle admins see the roles in their circle and
+    /// below, workspace admins every role, an agent the roles it fills. A run
+    /// counts once it finishes.
+    Usage {
+        /// The month, as YYYY-MM. Defaults to the current month.
+        #[arg(long, value_parser = parse_month)]
+        month: Option<String>,
+        /// Only this role.
+        #[arg(long, value_name = "ROLE_ID", conflicts_with = "mine")]
+        role: Option<String>,
+        /// Only the roles the calling agent fills.
+        #[arg(long)]
+        mine: bool,
+    },
+}
+
+/// Accept a month as YYYY-MM (01 to 12).
+pub fn parse_month(s: &str) -> std::result::Result<String, String> {
+    let ok = s.len() == 7
+        && s.as_bytes()[4] == b'-'
+        && s[..4].bytes().all(|b| b.is_ascii_digit())
+        && s[5..].bytes().all(|b| b.is_ascii_digit())
+        && matches!(s[5..].parse::<u8>(), Ok(1..=12));
+    if ok {
+        Ok(s.to_string())
+    } else {
+        Err(format!(
+            "expected a month as YYYY-MM, e.g. 2026-11, got '{s}'"
+        ))
+    }
+}
+
+/// The query params of `agents usage`.
+#[derive(Debug, Clone, Default)]
+pub struct UsageQuery {
+    pub month: Option<String>,
+    pub role: Option<String>,
+    pub mine: bool,
+}
+
+pub async fn fetch_usage(
+    client: &NestrClient,
+    ws: &str,
+    q: &UsageQuery,
+) -> crate::error::Result<Value> {
+    let mut params: Vec<(&str, &str)> = Vec::new();
+    if let Some(m) = &q.month {
+        params.push(("month", m));
+    }
+    if let Some(r) = &q.role {
+        params.push(("roleId", r));
+    }
+    if q.mine {
+        params.push(("mine", "true"));
+    }
+    let raw: Value = client
+        .get(&format!("/workspaces/{ws}/ai-usage"), &params)
+        .await?;
+    Ok(unwrap_data(raw).0)
+}
+
+fn count(v: &Value, key: &str) -> u64 {
+    v.get(key).and_then(Value::as_u64).unwrap_or(0)
+}
+
+fn usage_row(name: &str, circle: &str, v: &Value) -> Vec<String> {
+    vec![
+        name.to_string(),
+        circle.to_string(),
+        count(v, "aiTokens").to_string(),
+        count(v, "runs").to_string(),
+        count(v, "inputLlmTokens").to_string(),
+        count(v, "outputLlmTokens").to_string(),
+    ]
+}
+
+/// `agents usage` as text: one row per role you may read, then the buckets that
+/// make up the rest of the workspace total (left out when empty), then the total.
+pub fn usage_text(data: &Value) -> String {
+    let s = |k: &str| data.get(k).and_then(Value::as_str).unwrap_or("");
+    let mut rows: Vec<Vec<String>> = data
+        .get("roles")
+        .and_then(Value::as_array)
+        .map(|roles| {
+            roles
+                .iter()
+                .map(|r| {
+                    let name = r
+                        .get("roleName")
+                        .and_then(Value::as_str)
+                        .or_else(|| r.get("roleId").and_then(Value::as_str))
+                        .unwrap_or("");
+                    let circle = r.get("circleName").and_then(Value::as_str).unwrap_or("");
+                    usage_row(name, circle, r)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    for (key, label) in [
+        ("otherRoles", "Other roles"),
+        ("noRole", "No role"),
+        ("beforeTracking", "Before tracking"),
+    ] {
+        if let Some(v) = data.get(key).filter(|v| count(v, "runs") > 0) {
+            rows.push(usage_row(label, "", v));
+        }
+    }
+    if let Some(v) = data.get("workspaceTotal") {
+        rows.push(usage_row("Workspace total", "", v));
+    }
+    let mut out = render::sanitize(&format!(
+        "AI usage for {} (day {} of {}, as of {})\n",
+        s("month"),
+        count(data, "daysElapsed"),
+        count(data, "daysInMonth"),
+        s("asOf"),
+    ));
+    out.push_str(&render::format_table(
+        &[
+            "ROLE",
+            "CIRCLE",
+            "AI TOKENS",
+            "RUNS",
+            "INPUT LLM TOKENS",
+            "OUTPUT LLM TOKENS",
+        ],
+        rows,
+    ));
+    let mut notes = Vec::new();
+    if !s("perRoleCompleteFrom").is_empty() {
+        notes.push(format!(
+            "Per-role figures are complete from {}.",
+            s("perRoleCompleteFrom")
+        ));
+    }
+    if !s("dataLag").is_empty() {
+        notes.push(s("dataLag").to_string());
+    }
+    for n in notes {
+        out.push('\n');
+        out.push_str(&render::sanitize(&n));
+    }
+    out
 }
 
 /// The settings `agents update` can change. Every flag is optional; at least one is needed.
@@ -384,6 +528,15 @@ pub async fn run(cmd: AgentsCmd, g: &GlobalArgs) -> Result<()> {
                 crate::config::OutputFormat::Json => None,
             };
             render::output_agent_reach(&data, &agent_id, connections.as_ref(), cfg.output)?;
+        }
+        AgentsCmd::Usage { month, role, mine } => {
+            let ws = cfg.require_workspace()?;
+            let q = UsageQuery { month, role, mine };
+            let data = fetch_usage(&client, ws, &q).await?;
+            match cfg.output {
+                crate::config::OutputFormat::Json => render::print_json(&data)?,
+                crate::config::OutputFormat::Text => println!("{}", usage_text(&data)),
+            }
         }
         // The mode routes are nest-scoped, so they need no workspace.
         AgentsCmd::Mode { cmd } => match cmd {

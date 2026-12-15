@@ -74,6 +74,23 @@ nestr agents run <agentId> --nest <nestId> --message "Draft the Q3 summary"
 You need assign rights on the nest, and the agent must fill or be assigned to it.
 The output gives a watch link where the agent reports back. Pass it to whoever asked.
 
+## AI usage per role
+
+```bash
+nestr agents usage                        # this month, every role you may read
+nestr agents usage --month 2026-11        # a past month (YYYY-MM, UTC)
+nestr agents usage --role <roleId>        # one role
+nestr agents usage --mine                 # as an agent: only the roles it fills
+```
+
+Usage is in AI tokens, the credit unit (1000 per US dollar), with run counts and the
+LLM tokens behind them; `-o json` adds a per-day series for each role. Circle admins
+see the roles in their circle and its sub-circles, workspace admins every role, and an
+agent the roles it fills; anyone else gets a 403. Roles not listed (ones you may not
+read, or not asked for with `--role`) are summed into one "Other roles" row, so the
+rows always add up to the workspace total. A run
+counts once it finishes, so a run still going is not in the numbers yet.
+
 ## Reactive or autonomous
 
 The mode is set per nest, never on the agent as a whole. Items under a nest inherit
