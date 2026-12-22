@@ -73,6 +73,11 @@ cosign, …) are ignored.
   enveloped response (`src/notices.rs`) and prints them to stderr (text lines, or one
   JSON object per response under `-o json`). A new command gets this for free through
   `resolve_client`; don't print these keys yourself. Tests read `client.notices()`.
+- **A cut-off list says so.** Any list on a paged route takes `--limit`/`--page`
+  (`PageArgs`) and ends with `Paging::emit` (`src/paging.rs`; `render::output_*` do it
+  from `meta`): a footer in text, a `paging` notice on stderr under `-o json`. Pass
+  `meta` on; never drop it. Call `stable_order` where the server applies no sort of its
+  own, or pages repeat and miss rows. Add the command to the table in `tests/paging.rs`.
 - **Profiles = workspace + identity.** Resolution precedence: CLI flags > env
   (`NESTR_PROFILE` / `NESTR_API_KEY` / `NESTR_HOST`) > profile > defaults.
 - **OAuth install identity.** Each profile carries a random `client_instance_id`

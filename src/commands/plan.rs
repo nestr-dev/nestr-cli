@@ -67,7 +67,7 @@ pub async fn run(cmd: PlanCmd, g: &GlobalArgs) -> Result<()> {
     match cmd {
         PlanCmd::Today => {
             let (data, due) = fetch_today_with_due(&client).await?;
-            render::output_nests(&data, None, cfg.output, false)?;
+            render::output_nests(&data, None, cfg.output)?;
             // On stderr, so stdout stays the plan: a line in text, one JSON object in json.
             if let Some(note) = due_note(due) {
                 match cfg.output {

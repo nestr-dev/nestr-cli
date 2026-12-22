@@ -99,9 +99,29 @@ Role reads also carry a `shared_skills` hint (`count`, `sources` nearest circle 
 and a url to that search), separate from the `skills` hint, which counts only the
 role's own skills.
 
-Most list commands paginate with `--limit` and `--page` (page-based); pass `--page N`
-to fetch the next page when the footer shows more. (`notifications list` is the
-exception — it pages with `--limit`/`--skip`.)
+**A list can be cut off.** The API returns at most 50 rows a page on most lists,
+whatever `--limit` says. When more rows follow, the CLI names the flag that reads on:
+
+- text: the footer, e.g. `page 1/3 · 120 total · --page 2 for more`.
+- `-o json`: a `paging` notice on stderr, e.g.
+  `{"paging":{"next":"--page 2","nextPage":2,"page":1,"total":120,"totalPages":3}}`.
+  No `paging` notice means the list ended, so repeat the command with `next` until
+  there is none.
+
+`--limit` and `--page` work on `search`, `nests children`, `projects list`, `roles list`,
+`circles list`/`roles`/`projects`/`posts`/`tensions`, `users roles`, `comments list`,
+`links list`, `workspaces list`, `tensions list`, `dm list` (200 a page at most) and
+`dm posts`. `tensions mine` and `tensions awaiting-consent` have `--page` only. Two
+lists read on another way: `notifications list` with `--skip`, `nests activity` with
+`--before <cursor>`. (`nests members` and `nests series points` print a `meta` line on
+stderr instead.)
+
+Numbered lists come oldest first unless you sort them, so that pages don't overlap. If
+you page with your own `--sort` or `sort:`, pick a field that differs per row (`title`,
+`createdAt`): rows that tie on it (no due date, say) can repeat or go missing.
+
+With `--unread` or `--read` the server filters after it cuts the page, so a page can
+hold fewer rows than `--limit`, and no total is shown. Go by the footer or the notice.
 
 ## What a nest is
 

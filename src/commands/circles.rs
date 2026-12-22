@@ -3,7 +3,7 @@ use clap::Subcommand;
 use serde_json::{Map, Value};
 
 use crate::api_client::{unwrap_data, NestrClient};
-use crate::commands::{resolve_client, GlobalArgs};
+use crate::commands::{as_params, resolve_client, stable_order, GlobalArgs, PageArgs};
 use crate::config::OutputFormat;
 use crate::render::{self, print_json};
 use crate::views::PostView;
@@ -12,7 +12,10 @@ use crate::{safety, validation};
 #[derive(Subcommand)]
 pub enum CirclesCmd {
     /// List circles in the workspace.
-    List,
+    List {
+        #[command(flatten)]
+        page: PageArgs,
+    },
     /// Get a circle by id.
     Get { id: String },
     /// Create a circle (admin).
@@ -51,17 +54,31 @@ pub enum CirclesCmd {
         domains: Vec<String>,
     },
     /// List a circle's roles.
-    Roles { id: String },
+    Roles {
+        id: String,
+        #[command(flatten)]
+        page: PageArgs,
+    },
     /// List a circle's projects.
-    Projects { id: String },
+    Projects {
+        id: String,
+        #[command(flatten)]
+        page: PageArgs,
+    },
     /// List a circle's posts (comments).
     Posts {
         id: String,
         #[arg(long)]
         depth: Option<String>,
+        #[command(flatten)]
+        page: PageArgs,
     },
     /// List a circle's tensions.
-    Tensions { id: String },
+    Tensions {
+        id: String,
+        #[command(flatten)]
+        page: PageArgs,
+    },
 }
 
 pub async fn fetch_list(
@@ -145,12 +162,12 @@ pub async fn fetch_posts(
     ws: &str,
     id: &str,
     params: &[(&str, &str)],
-) -> crate::error::Result<Value> {
+) -> crate::error::Result<(Value, Option<Value>)> {
     let raw: Value = client
         .get(&format!("/workspaces/{ws}/circles/{id}/posts"), params)
         .await?;
-    let (data, _, _) = unwrap_data(raw);
-    Ok(data)
+    let (data, meta, _) = unwrap_data(raw);
+    Ok((data, meta))
 }
 
 pub async fn fetch_tensions(
@@ -177,28 +194,29 @@ fn put_acc_domains(body: &mut Map<String, Value>, acc: &[String], dom: &[String]
     Ok(())
 }
 
-fn render_posts(data: &Value, output: OutputFormat) -> Result<()> {
+fn render_posts(data: &Value, meta: Option<&Value>, output: OutputFormat) -> Result<()> {
     match output {
         OutputFormat::Json => print_json(data)?,
         OutputFormat::Text => {
             let posts: Vec<PostView> = serde_json::from_value(data.clone()).unwrap_or_default();
             if posts.is_empty() {
                 render::print_no_results("No posts.");
-                return Ok(());
+            } else {
+                let rows: Vec<Vec<String>> = posts
+                    .iter()
+                    .map(|p| {
+                        vec![
+                            p.id.clone(),
+                            p.created_by.clone().unwrap_or_default(),
+                            p.text(),
+                        ]
+                    })
+                    .collect();
+                println!("{}", render::format_table(&["ID", "BY", "BODY"], rows));
             }
-            let rows: Vec<Vec<String>> = posts
-                .iter()
-                .map(|p| {
-                    vec![
-                        p.id.clone(),
-                        p.created_by.clone().unwrap_or_default(),
-                        p.text(),
-                    ]
-                })
-                .collect();
-            println!("{}", render::format_table(&["ID", "BY", "BODY"], rows));
         }
     }
+    render::emit_page(data, meta, output);
     Ok(())
 }
 
@@ -215,9 +233,13 @@ pub async fn run(cmd: CirclesCmd, g: &GlobalArgs) -> Result<()> {
     let (cfg, client) = resolve_client(g).await?;
     let ws = cfg.require_workspace()?.to_string();
     match cmd {
-        CirclesCmd::List => {
-            let (data, meta) = fetch_list(&client, &ws, &clean_params(cfg.output)).await?;
-            render::output_roles(&data, meta.as_ref(), cfg.output, false)?;
+        CirclesCmd::List { page } => {
+            let paging = page.params();
+            let mut params = clean_params(cfg.output);
+            params.extend(as_params(&paging));
+            stable_order(&mut params, None);
+            let (data, meta) = fetch_list(&client, &ws, &params).await?;
+            render::output_roles(&data, meta.as_ref(), cfg.output)?;
         }
         CirclesCmd::Get { id } => {
             let data = fetch_get(&client, &ws, &id, &clean_params(cfg.output)).await?;
@@ -277,25 +299,38 @@ pub async fn run(cmd: CirclesCmd, g: &GlobalArgs) -> Result<()> {
             let data = update_circle(&client, &ws, &id, &Value::Object(body)).await?;
             render::role_detail(&data, cfg.output)?;
         }
-        CirclesCmd::Roles { id } => {
-            let (data, meta) = fetch_roles(&client, &ws, &id, &clean_params(cfg.output)).await?;
-            render::output_roles(&data, meta.as_ref(), cfg.output, false)?;
+        CirclesCmd::Roles { id, page } => {
+            let paging = page.params();
+            let mut params = clean_params(cfg.output);
+            params.extend(as_params(&paging));
+            stable_order(&mut params, None);
+            let (data, meta) = fetch_roles(&client, &ws, &id, &params).await?;
+            render::output_roles(&data, meta.as_ref(), cfg.output)?;
         }
-        CirclesCmd::Projects { id } => {
-            let (data, meta) = fetch_projects(&client, &ws, &id, &[]).await?;
-            render::output_nests(&data, meta.as_ref(), cfg.output, false)?;
+        CirclesCmd::Projects { id, page } => {
+            let paging = page.params();
+            let mut params: Vec<_> = as_params(&paging).collect();
+            stable_order(&mut params, None);
+            let (data, meta) = fetch_projects(&client, &ws, &id, &params).await?;
+            render::output_nests(&data, meta.as_ref(), cfg.output)?;
         }
-        CirclesCmd::Posts { id, depth } => {
-            let mut params: Vec<(&str, &str)> = Vec::new();
+        CirclesCmd::Posts { id, depth, page } => {
+            let paging = page.params();
+            let mut params: Vec<(&str, &str)> = as_params(&paging).collect();
             if let Some(d) = &depth {
                 params.push(("depth", d));
             }
-            let data = fetch_posts(&client, &ws, &id, &params).await?;
-            render_posts(&data, cfg.output)?;
+            stable_order(&mut params, None);
+            let (data, meta) = fetch_posts(&client, &ws, &id, &params).await?;
+            render_posts(&data, meta.as_ref(), cfg.output)?;
         }
-        CirclesCmd::Tensions { id } => {
-            let (data, meta) = fetch_tensions(&client, &ws, &id, &clean_params(cfg.output)).await?;
-            render::output_tensions(&data, meta.as_ref(), cfg.output, false)?;
+        CirclesCmd::Tensions { id, page } => {
+            let paging = page.params();
+            let mut params = clean_params(cfg.output);
+            params.extend(as_params(&paging));
+            stable_order(&mut params, None);
+            let (data, meta) = fetch_tensions(&client, &ws, &id, &params).await?;
+            render::output_tensions(&data, meta.as_ref(), cfg.output)?;
         }
     }
     Ok(())

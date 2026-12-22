@@ -3,7 +3,8 @@ use clap::Subcommand;
 use serde_json::Value;
 
 use crate::api_client::{unwrap_data, NestrClient};
-use crate::commands::{resolve_client, GlobalArgs};
+use crate::commands::{page_size, resolve_client, GlobalArgs};
+use crate::paging::Paging;
 use crate::render::print_json;
 use crate::views::NotificationView;
 use crate::{render, safety};
@@ -61,7 +62,7 @@ pub async fn run(cmd: NotificationsCmd, g: &GlobalArgs) -> Result<()> {
             skip,
         } => {
             let skip_n = skip.unwrap_or(0);
-            let limit_n = limit;
+            let size = page_size(limit);
             let limit = limit.map(|n| n.to_string());
             let skip = skip.map(|n| n.to_string());
             let mut params: Vec<(&str, &str)> = Vec::new();
@@ -101,17 +102,19 @@ pub async fn run(cmd: NotificationsCmd, g: &GlobalArgs) -> Result<()> {
                                 ]
                             })
                             .collect();
-                        let n = rows.len();
                         println!(
                             "{}",
                             render::format_table(&["", "GROUP", "TITLE", "BY", "AT"], rows)
                         );
-                        if let Some(f) = render::skip_limit_footer(skip_n, limit_n, n) {
-                            println!("{f}");
-                        }
                     }
                 }
             }
+            let rows = data.as_array().map_or(0, Vec::len);
+            Paging::emit(
+                Paging::skipped(skip_n, size, rows).as_ref(),
+                rows,
+                cfg.output,
+            );
         }
         NotificationsCmd::Read => {
             safety::enforce_read_only(g.read_only, "notifications read")?;

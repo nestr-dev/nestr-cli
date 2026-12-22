@@ -3,7 +3,7 @@ use clap::Subcommand;
 use serde_json::{Map, Value};
 
 use crate::api_client::{unwrap_data, NestrClient};
-use crate::commands::{resolve_client, GlobalArgs};
+use crate::commands::{as_params, resolve_client, stable_order, GlobalArgs, PageArgs};
 use crate::config::OutputFormat;
 use crate::render;
 use crate::safety;
@@ -11,7 +11,10 @@ use crate::safety;
 #[derive(Subcommand)]
 pub enum RolesCmd {
     /// List all roles in the workspace.
-    List,
+    List {
+        #[command(flatten)]
+        page: PageArgs,
+    },
     /// Get a role by id.
     Get { id: String },
     /// Create a role inside a circle (admin).
@@ -108,9 +111,13 @@ pub async fn run(cmd: RolesCmd, g: &GlobalArgs) -> Result<()> {
     let (cfg, client) = resolve_client(g).await?;
     let ws = cfg.require_workspace()?.to_string();
     match cmd {
-        RolesCmd::List => {
-            let (data, meta) = fetch_list(&client, &ws, &clean_params(cfg.output)).await?;
-            render::output_roles(&data, meta.as_ref(), cfg.output, false)?;
+        RolesCmd::List { page } => {
+            let paging = page.params();
+            let mut params = clean_params(cfg.output);
+            params.extend(as_params(&paging));
+            stable_order(&mut params, None);
+            let (data, meta) = fetch_list(&client, &ws, &params).await?;
+            render::output_roles(&data, meta.as_ref(), cfg.output)?;
         }
         RolesCmd::Get { id } => {
             let data = fetch_get(&client, &ws, &id, &clean_params(cfg.output)).await?;

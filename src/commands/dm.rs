@@ -3,8 +3,11 @@ use clap::{ArgGroup, Subcommand};
 use serde_json::{json, Value};
 
 use crate::api_client::{unwrap_data, NestrClient};
-use crate::commands::{resolve_client, GlobalArgs, ReadFilter};
+use crate::commands::{
+    as_params, page_size, resolve_client, stable_order, GlobalArgs, PageArgs, ReadFilter,
+};
 use crate::config::OutputFormat;
+use crate::paging::Paging;
 use crate::render::print_json;
 use crate::views::{DmThreadView, PostView};
 use crate::{render, safety};
@@ -52,6 +55,8 @@ pub enum DmCmd {
         thread_id: String,
         #[command(flatten)]
         filter: ReadFilter,
+        #[command(flatten)]
+        page: PageArgs,
         /// Include posts on descendant nests up to this depth (or "all").
         #[arg(long)]
         depth: Option<String>,
@@ -180,6 +185,32 @@ pub async fn update_thread(
     Ok(data)
 }
 
+/// Whether threads follow this page of `dm list`, whose route sends no `meta`.
+///
+/// `--unread` filters the page after the server cut it, so its row count says nothing
+/// about what follows. There the next page is asked for without the filter: no threads
+/// on it means the list ended.
+pub async fn list_has_more(
+    client: &NestrClient,
+    params: &[(&str, &str)],
+    page: u32,
+    size: u32,
+    rows: usize,
+) -> crate::error::Result<bool> {
+    if !params.contains(&("unread", "true")) {
+        return Ok(rows as u64 >= u64::from(size));
+    }
+    let next = page.max(1).saturating_add(1).to_string();
+    let mut probe: Vec<(&str, &str)> = params
+        .iter()
+        .copied()
+        .filter(|(k, _)| !matches!(*k, "unread" | "page"))
+        .collect();
+    probe.push(("page", &next));
+    let data = fetch_list(client, &probe).await?;
+    Ok(data.as_array().is_some_and(|a| !a.is_empty()))
+}
+
 /// The read marker never moves backwards, so marking an older post is harmless.
 pub async fn mark_read(client: &NestrClient, post_id: &str) -> crate::error::Result<Value> {
     let raw: Value = client
@@ -189,17 +220,12 @@ pub async fn mark_read(client: &NestrClient, post_id: &str) -> crate::error::Res
     Ok(data)
 }
 
-/// `meta` is the posts route's paging, so a thread longer than one page says so
-/// rather than looking complete.
-fn print_posts(data: &Value, meta: Option<&Value>, empty: &str) {
+fn print_posts(data: &Value, empty: &str) {
     let posts: Vec<PostView> = serde_json::from_value(data.clone()).unwrap_or_default();
     if posts.is_empty() {
         render::print_no_results(empty);
     } else {
         println!("{}", render::post_table(&posts));
-    }
-    if let Some(f) = render::pagination_footer(meta, false) {
-        println!("{f}");
     }
 }
 
@@ -240,6 +266,7 @@ pub async fn run(cmd: DmCmd, g: &GlobalArgs) -> Result<()> {
             limit,
             page,
         } => {
+            let (size, page_n) = (page_size(limit), page.unwrap_or(1));
             let limit = limit.map(|n| n.to_string());
             let page = page.map(|n| n.to_string());
             let mut params: Vec<(&str, &str)> = Vec::new();
@@ -272,6 +299,9 @@ pub async fn run(cmd: DmCmd, g: &GlobalArgs) -> Result<()> {
                     }
                 }
             }
+            let rows = data.as_array().map_or(0, Vec::len);
+            let more = list_has_more(&client, &params, page_n, size, rows).await?;
+            Paging::emit(Paging::numbered(page_n, more).as_ref(), rows, out);
         }
         DmCmd::Start { user, title } => {
             safety::enforce_read_only(g.read_only, "dm start")?;
@@ -290,28 +320,42 @@ pub async fn run(cmd: DmCmd, g: &GlobalArgs) -> Result<()> {
                     print_thread(&data);
                     if let Some(posts) = data.get("posts") {
                         println!();
-                        print_posts(posts, data.get("postsMeta"), "No posts match.");
+                        print_posts(posts, "No posts match.");
                     }
                 }
+            }
+            // The embed is one page and this command can't turn it; `dm posts` can.
+            if let Some(posts) = data.get("posts") {
+                let rows = posts.as_array().map_or(0, Vec::len);
+                let flag = if filter.unread { "--unread" } else { "--read" };
+                let paging = Paging::for_posts(data.get("postsMeta"), rows, &filter, None)
+                    .map(|p| p.via(&format!("nestr dm posts {thread_id} {flag}")));
+                Paging::emit(paging.as_ref(), rows, out);
             }
         }
         DmCmd::Posts {
             thread_id,
             filter,
+            page,
             depth,
         } => {
-            let mut params: Vec<(&str, &str)> = Vec::new();
+            let paging = page.params();
+            let mut params: Vec<(&str, &str)> = as_params(&paging).collect();
             if let Some(u) = filter.param() {
                 params.push(("unread", u));
             }
             if let Some(d) = &depth {
                 params.push(("depth", d));
             }
+            stable_order(&mut params, None);
             let (data, meta) = fetch_posts(&client, &thread_id, &params).await?;
             match out {
                 OutputFormat::Json => print_json(&data)?,
-                OutputFormat::Text => print_posts(&data, meta.as_ref(), "No posts."),
+                OutputFormat::Text => print_posts(&data, "No posts."),
             }
+            let rows = data.as_array().map_or(0, Vec::len);
+            let paging = Paging::for_posts(meta.as_ref(), rows, &filter, None);
+            Paging::emit(paging.as_ref(), rows, out);
         }
         DmCmd::Post { thread_id, body } => {
             safety::enforce_read_only(g.read_only, "dm post")?;

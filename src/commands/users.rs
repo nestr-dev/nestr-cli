@@ -3,7 +3,7 @@ use clap::Subcommand;
 use serde_json::{Map, Value};
 
 use crate::api_client::{unwrap_data, NestrClient};
-use crate::commands::{resolve_client, GlobalArgs};
+use crate::commands::{as_params, resolve_client, stable_order, GlobalArgs, PageArgs};
 use crate::config::OutputFormat;
 use crate::render::{self, print_json};
 use crate::safety;
@@ -43,7 +43,11 @@ pub enum UsersCmd {
         username: Option<String>,
     },
     /// List the roles a user fills.
-    Roles { id: String },
+    Roles {
+        id: String,
+        #[command(flatten)]
+        page: PageArgs,
+    },
     /// Show or set a user's group membership.
     Groups {
         #[command(subcommand)]
@@ -563,9 +567,12 @@ pub async fn run(cmd: UsersCmd, g: &GlobalArgs) -> Result<()> {
             let data = update_user(&client, &ws, &id, &Value::Object(body)).await?;
             render_users(&Value::Array(vec![data]), cfg.output)?;
         }
-        UsersCmd::Roles { id } => {
-            let (data, meta) = fetch_user_roles(&client, &ws, &id, &[]).await?;
-            render::output_roles(&data, meta.as_ref(), cfg.output, false)?;
+        UsersCmd::Roles { id, page } => {
+            let paging = page.params();
+            let mut params: Vec<_> = as_params(&paging).collect();
+            stable_order(&mut params, None);
+            let (data, meta) = fetch_user_roles(&client, &ws, &id, &params).await?;
+            render::output_roles(&data, meta.as_ref(), cfg.output)?;
         }
         UsersCmd::Labels { cmd } => match cmd {
             UserLabelsCmd::Add {
