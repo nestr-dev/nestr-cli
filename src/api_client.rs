@@ -56,8 +56,18 @@ fn read_only_key_error(body: &str) -> Option<NestrError> {
 /// about the caller's own account (`users/me/...`) when the token's grant doesn't
 /// name the user, e.g. a grant for a workspace only. The token is fine; a refresh
 /// keeps the same grant, so say what the grant lacks instead.
+/// A credential that names no user at all, such as a workspace API key, is refused
+/// earlier with its own message ("... on a single user scoped api key").
 /// `body` is matched too: `msg` may be a shortened excerpt of a plain-text body.
 fn user_scope_error(msg: &str, body: &str) -> Option<NestrError> {
+    const NO_USER: &str = "single user scoped api key";
+    if msg.contains(NO_USER) || body.contains(NO_USER) {
+        return Some(NestrError::Permission(format!(
+            "{msg}. A workspace API key, or a login that covers only a workspace, names no \
+             user, and this command needs your own user account. Run `nestr auth login` and \
+             grant access to your own user account."
+        )));
+    }
     const PHRASE: &str = "single user scoped access";
     (msg.contains(PHRASE) || body.contains(PHRASE)).then(|| {
         NestrError::Permission(format!(

@@ -78,6 +78,8 @@ nestr inbox list                         # see open inbox items
 nestr inbox move <id> before <otherId>   # move one inbox item (before | after)
 nestr plan add <id>                      # put a nest on today's plan
 nestr plan today                         # see today's plan
+nestr plan reorder <id> <id>             # these go to the top in this order, the rest stay as they are
+nestr plan move <id> before <otherId>    # move one item on today's plan (before | after)
 ```
 
 ### Today, Waiting, Due and snoozing
@@ -87,7 +89,7 @@ You have three personal lists. They span all your workspaces and need an OAuth l
 
 | List | What is on it | Read it | Change it |
 |---|---|---|---|
-| **Today** | what you chose to do today: your `now` label | `nestr plan today` | `nestr plan add` / `plan remove` |
+| **Today** | what you chose to do today: your `now` label | `nestr plan today` | `nestr plan add` / `plan remove`, `plan reorder` / `plan move` |
 | **Waiting** | what you wait on others for: your `waiting` label, your open projects with status Waiting, your sent proposals | `nestr waiting` | `nestr nests label add <id> waiting` |
 | **Due** | overdue, due and snoozed items, soonest first | `nestr due` | follows due dates and snoozes |
 
@@ -106,6 +108,9 @@ nestr scheduled cancel <changeId> --yes          # drop the snooze: it stays OFF
 - **A due date never puts an item on Today**, and you never move one to hide an item. A
   due date is a deadline others may rely on. `plan today` says on stderr how many items
   are due or overdue; `nestr due` lists them. Add them to Today only when asked.
+- `plan reorder` and `plan move` only take items that are on Today: a "not on your Today
+  list" or "not found" answer means the item has to go on with `plan add` first. The order
+  is that of your Today list only; the items keep their place in their projects.
 - **Snooze, don't reschedule.** "Not today", "bring it back Monday" and "remind me next
   week" mean `nestr snooze`. The label the item carries (`now` or `waiting`) comes off
   now and goes back on at the start of that day in your time zone. `--until` takes

@@ -1,6 +1,6 @@
 use nestr_cli::api_client::NestrClient;
 use nestr_cli::commands::plan;
-use wiremock::matchers::{method, path};
+use wiremock::matchers::{body_json, method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 #[tokio::test]
@@ -99,4 +99,130 @@ async fn plan_today_mentions_what_is_due_on_stderr() {
         "{}",
         out.stderr
     );
+}
+
+/// Mount the bulk reorder, expecting `calls` requests with the ids as a bare array.
+async fn mount_reorder(server: &MockServer, calls: u64) {
+    Mock::given(method("PATCH"))
+        .and(path("/api/users/me/today/reorder"))
+        .and(body_json(serde_json::json!(["t2", "t1"])))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "status": "success", "data": [
+                { "_id": "t2", "title": "Second task", "searchOrder": -2 },
+                { "_id": "t1", "title": "First task", "searchOrder": -1 }
+            ]
+        })))
+        .expect(calls)
+        .mount(server)
+        .await;
+}
+
+/// Mount the single move of `t1` after `t2`, expecting `calls` requests.
+async fn mount_move(server: &MockServer, calls: u64) {
+    Mock::given(method("PATCH"))
+        .and(path("/api/users/me/today/t1/reorder/after/t2"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "status": "success",
+            "data": { "_id": "t1", "title": "First task", "searchOrder": 3 }
+        })))
+        .expect(calls)
+        .mount(server)
+        .await;
+}
+
+#[tokio::test]
+async fn plan_reorder_sends_the_ids_and_prints_the_items_in_order() {
+    let server = MockServer::start().await;
+    mount_reorder(&server, 2).await;
+    let home = profile_home(&server);
+
+    let json = nestr(&home, &["plan", "reorder", "t2", "t1", "-o", "json"]).await;
+    assert!(json.ok, "{}", json.stderr);
+    let v: serde_json::Value = serde_json::from_str(&json.stdout).unwrap();
+    assert_eq!(v[0]["_id"], "t2");
+    assert_eq!(v[1]["_id"], "t1");
+    assert_eq!(v[0]["searchOrder"], -2);
+
+    let text = nestr(&home, &["plan", "reorder", "t2", "t1", "-o", "text"]).await;
+    assert!(text.ok, "{}", text.stderr);
+    let second = text.stdout.find("Second task").expect("lists t2");
+    let first = text.stdout.find("First task").expect("lists t1");
+    assert!(second < first, "{}", text.stdout);
+}
+
+#[tokio::test]
+async fn plan_move_places_one_item_after_another() {
+    let server = MockServer::start().await;
+    mount_move(&server, 2).await;
+    let home = profile_home(&server);
+
+    let json = nestr(&home, &["plan", "move", "t1", "after", "t2", "-o", "json"]).await;
+    assert!(json.ok, "{}", json.stderr);
+    let v: serde_json::Value = serde_json::from_str(&json.stdout).unwrap();
+    assert_eq!(v["_id"], "t1");
+    assert_eq!(v["searchOrder"], 3);
+
+    let text = nestr(&home, &["plan", "move", "t1", "after", "t2", "-o", "text"]).await;
+    assert!(text.ok, "{}", text.stderr);
+    assert!(text.stdout.contains("First task"), "{}", text.stdout);
+}
+
+#[tokio::test]
+async fn plan_reorder_and_move_are_blocked_in_read_only_mode() {
+    let server = MockServer::start().await;
+    mount_reorder(&server, 0).await;
+    mount_move(&server, 0).await;
+    let home = profile_home(&server);
+    for (args, action) in [
+        (
+            vec!["--read-only", "plan", "reorder", "t2", "t1"],
+            "plan reorder",
+        ),
+        (
+            vec!["--read-only", "plan", "move", "t1", "after", "t2"],
+            "plan move",
+        ),
+    ] {
+        let out = nestr(&home, &args).await;
+        assert!(!out.ok);
+        assert!(
+            out.stderr
+                .contains(&format!("'{action}' is blocked in read-only mode")),
+            "{}",
+            out.stderr
+        );
+    }
+}
+
+#[tokio::test]
+async fn plan_move_rejects_another_position_before_any_request() {
+    let server = MockServer::start().await;
+    let home = profile_home(&server);
+    let out = nestr(&home, &["plan", "move", "t1", "above", "t2"]).await;
+    assert!(!out.ok);
+    assert!(out.stderr.contains("before"), "{}", out.stderr);
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_workspace_api_key_is_told_these_lists_need_a_user() {
+    let server = MockServer::start().await;
+    Mock::given(method("PATCH"))
+        .respond_with(ResponseTemplate::new(403).set_body_json(serde_json::json!({
+            "description":
+                "You can only access your own user data on a single user scoped api key"
+        })))
+        .expect(2)
+        .mount(&server)
+        .await;
+    let home = profile_home(&server);
+    for args in [
+        vec!["plan", "reorder", "t2", "t1"],
+        vec!["plan", "move", "t1", "after", "t2"],
+    ] {
+        let out = nestr(&home, &args).await;
+        assert!(!out.ok);
+        assert!(out.stderr.contains("workspace API key"), "{}", out.stderr);
+        assert!(out.stderr.contains("nestr auth login"), "{}", out.stderr);
+    }
 }

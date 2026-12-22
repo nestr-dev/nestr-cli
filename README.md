@@ -78,6 +78,7 @@ nestr search "spec"           # find nests across the workspace
 nestr nests get <id>          # read a nest (add -o json to pipe to jq)
 nestr inbox create "Follow up with supplier"
 nestr plan today              # what's on today's plan
+nestr plan reorder <id> <id>  # put these at the top of it, in this order
 nestr due                     # what's overdue, due or snoozed
 nestr work                    # open projects + todos
 ```

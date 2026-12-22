@@ -23,6 +23,20 @@ pub enum PlanCmd {
         #[arg(required = true, num_args = 1..)]
         ids: Vec<String>,
     },
+    /// Reorder today's plan: the listed items go to the top in the given order, the
+    /// rest stay as they are. Every item must be on today's plan (OAuth login only).
+    Reorder {
+        #[arg(required = true, num_args = 1..)]
+        ids: Vec<String>,
+    },
+    /// Move one item before or after another. Both must be on today's plan (OAuth
+    /// login only).
+    Move {
+        id: String,
+        #[arg(value_parser = ["before", "after"])]
+        position: String,
+        related_id: String,
+    },
 }
 
 pub async fn fetch_today(client: &NestrClient) -> crate::error::Result<Value> {
@@ -62,6 +76,31 @@ pub async fn set_now(client: &NestrClient, id: &str, add: bool) -> crate::error:
     Ok(data)
 }
 
+/// Put the listed items at the top of today's plan, in this order.
+pub async fn reorder(client: &NestrClient, ids: &[String]) -> crate::error::Result<Value> {
+    let body = serde_json::to_value(ids)?;
+    let raw: Value = client.patch("/users/me/today/reorder", &body).await?;
+    let (data, _, _) = unwrap_data(raw);
+    Ok(data)
+}
+
+/// Move one item of today's plan `before` or `after` another one on it.
+pub async fn move_item(
+    client: &NestrClient,
+    id: &str,
+    position: &str,
+    related_id: &str,
+) -> crate::error::Result<Value> {
+    let raw: Value = client
+        .patch(
+            &format!("/users/me/today/{id}/reorder/{position}/{related_id}"),
+            &serde_json::json!({}),
+        )
+        .await?;
+    let (data, _, _) = unwrap_data(raw);
+    Ok(data)
+}
+
 pub async fn run(cmd: PlanCmd, g: &GlobalArgs) -> Result<()> {
     let (cfg, client) = resolve_client(g).await?;
     match cmd {
@@ -94,6 +133,20 @@ pub async fn run(cmd: PlanCmd, g: &GlobalArgs) -> Result<()> {
                 set_now(&client, id, false).await?;
             }
             println!("Removed {} nest(s) from today's plan.", ids.len());
+        }
+        PlanCmd::Reorder { ids } => {
+            safety::enforce_read_only(g.read_only, "plan reorder")?;
+            let data = reorder(&client, &ids).await?;
+            render::output_nests(&data, None, cfg.output, false)?;
+        }
+        PlanCmd::Move {
+            id,
+            position,
+            related_id,
+        } => {
+            safety::enforce_read_only(g.read_only, "plan move")?;
+            let data = move_item(&client, &id, &position, &related_id).await?;
+            render::output_nest_detail(&data, &cfg.host, cfg.output)?;
         }
     }
     Ok(())
