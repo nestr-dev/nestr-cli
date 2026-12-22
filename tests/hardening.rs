@@ -161,7 +161,14 @@ async fn logout_is_quiet_when_there_is_no_session_left_to_end() {
         .respond_with(ResponseTemplate::new(401))
         .mount(&server)
         .await;
-    for credential in [OAUTH, "auth = \"o_auth\"\n"] {
+    Mock::given(method("POST"))
+        .and(path("/oauth/token"))
+        .respond_with(ResponseTemplate::new(400).set_body_json(json!({"error": "invalid_grant"})))
+        .mount(&server)
+        .await;
+    let expired = "auth = \"o_auth\"\n[oauth_tokens]\naccess_token = \"a\"\nexpiry = 1\n";
+    let dead_refresh = format!("{expired}refresh_token = \"r\"\n");
+    for credential in [OAUTH, "auth = \"o_auth\"\n", expired, &dead_refresh] {
         let home = home(&server.uri(), credential);
         let args = ["auth", "logout", home.1.as_str(), "--yes"];
         let (ok, _, err) = nestr(&home, &args, &[]).await;

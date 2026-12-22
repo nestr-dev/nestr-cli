@@ -54,7 +54,10 @@ async fn stored_bearer(name: &str, p: &Profile) -> Result<Option<String>> {
             let Some(tokens) = tokens else {
                 return Ok(None);
             };
-            let (bearer, _) = oauth::resolve_token(
+            if !tokens.is_valid() && tokens.refresh_token.is_none() {
+                return Ok(None);
+            }
+            let resolved = oauth::resolve_token(
                 name,
                 &p.token_url(),
                 &p.client_id(),
@@ -62,8 +65,13 @@ async fn stored_bearer(name: &str, p: &Profile) -> Result<Option<String>> {
                 Some(&tokens),
                 false,
             )
-            .await?;
-            Some(bearer)
+            .await;
+            match resolved {
+                Ok((bearer, _)) => Some(bearer),
+                // The refresh token is dead too, so there is no session left.
+                Err(e) if e.to_string().contains("invalid_grant") => None,
+                Err(e) => return Err(e),
+            }
         }
     })
 }
