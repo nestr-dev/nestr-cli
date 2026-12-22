@@ -96,21 +96,33 @@ nestr waiting                                    # what you are waiting on
 nestr due                                        # overdue, due today, later, snoozed
 nestr due --reason snoozed                       # just what you snoozed (overdue | due | snoozed)
 nestr snooze <id> --until 2026-12-21             # off Today/Waiting now, back on that day
+nestr snooze <id> --until 2026-12-21T15:00       # or at a time, on your own clock
 nestr snooze <id> --until 2026-12-21 --label waiting   # say which list when it is on both
 nestr unsnooze <id>                              # end the snooze now: it is back on its list
 nestr scheduled list                             # pending snoozes and other scheduled changes
-nestr scheduled move <changeId> --at 2026-12-28  # bring it back on another day
+nestr scheduled move <changeId> --at 2026-12-28  # bring it back on another day (or time)
 nestr scheduled cancel <changeId> --yes          # drop the snooze: it stays OFF its list
 ```
 
 - **A due date never puts an item on Today**, and you never move one to hide an item. A
   due date is a deadline others may rely on. `plan today` says on stderr how many items
   are due or overdue; `nestr due` lists them. Add them to Today only when asked.
-- **Snooze, don't reschedule.** "Not today", "bring it back Monday" and "remind me next
-  week" mean `nestr snooze`. The label the item carries (`now` or `waiting`) comes off
-  now and goes back on at the start of that day in your time zone. `--until` takes
-  `YYYY-MM-DD`, after today; work out "Monday" before calling. Without `--label` it uses
-  whichever of `now`/`waiting` the item carries.
+- **Snooze, don't reschedule.** "Not today", "this afternoon", "bring it back Monday" and
+  "remind me next week" mean `nestr snooze`. The label the item carries (`now` or
+  `waiting`) comes off now and goes back on at the day or time in `--until`. Without
+  `--label` it uses whichever of `now`/`waiting` the item carries.
+- **A day or a time** (`snooze --until`, `scheduled add --at`, `scheduled move --at`):
+  - `YYYY-MM-DD` must be after today and means the start of that day in your time zone.
+    Work out "Monday" before calling. Use a day when no time was named.
+  - `YYYY-MM-DDTHH:mm` (seconds optional) is local time in the time zone of your Nestr
+    profile, UTC when it has none. Send it as the person said it; don't convert it. Later
+    today is fine, the past is refused.
+  - Add `Z` or an offset (`2026-12-21T15:00+02:00`) only for a moment that came with one.
+  - Due changes are applied every five minutes, so 15:00 can land a few minutes later.
+  - Moving a change to a day takes off the time it had.
+- **Reading it back:** `at` (`date` on the Due list) is in UTC. `hasTime: true`, or `time`
+  under SET FOR, means a time was chosen. Otherwise it was set for a day and `at` is only
+  the start of that day in your time zone, which can read as the evening before.
 - **Apply versus cancel is the one to get right.** `unsnooze` (or `scheduled apply`)
   brings the item back now. `scheduled cancel` drops the snooze and the item **stays off**
   its list. "Unsnooze", "I want it back now" and "clear the snooze" all mean apply.
@@ -118,8 +130,8 @@ nestr scheduled cancel <changeId> --yes          # drop the snooze: it stays OFF
   it lists them and asks for the change id instead of guessing.
 - An item that did not come back may have a failed change (you lost access, say):
   `nestr scheduled list --status failed --nest <id>` shows it with the reason.
-- `nestr scheduled add <id> --op add --label now --at <day>` puts an item on Today on a
-  future day without snoozing it; `--op remove` takes a label off on that day. Scheduling
+- `nestr scheduled add <id> --op add --label now --at <day-or-time>` puts an item on
+  Today later without snoozing it; `--op remove` takes a label off then. Scheduling
   the same nest, op and label again moves the existing change.
 - `now` and `waiting` can be snoozed unless you switched that off; any other personal label
   only when marked snoozable: `nestr labels personal update <labelId> --snoozable true`

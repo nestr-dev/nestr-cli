@@ -30,7 +30,7 @@ use nestr_cli::config::OutputFormat;
   \x1b[1mplan\x1b[0m       Show/manage today's plan
   \x1b[1mwaiting\x1b[0m    What you are waiting on others for
   \x1b[1mdue\x1b[0m        What is overdue, due or snoozed
-  \x1b[1msnooze\x1b[0m     Take an item off Today/Waiting until a day
+  \x1b[1msnooze\x1b[0m     Take an item off Today/Waiting until a day or time
   \x1b[1munsnooze\x1b[0m   End a snooze now: the item is back on its list
   \x1b[1mscheduled\x1b[0m  Scheduled label changes (snoozes included)
   \x1b[1mnotifications\x1b[0m  List and clear notifications
@@ -159,9 +159,10 @@ enum Commands {
     /// Your Waiting list: what you are waiting on others for (OAuth login only).
     Waiting,
     /// Your Due list: overdue, due and snoozed items, soonest first (OAuth login only).
-    /// A due date never puts an item on Today.
+    /// A due date never puts an item on Today. Dates are in UTC; for a snoozed item SET
+    /// FOR says whether it comes back at a chosen time or at the start of a day.
     Due(nestr_cli::commands::scheduled::DueArgs),
-    /// Snooze an item off Today or Waiting until a day; it comes back on its own.
+    /// Snooze an item off Today or Waiting until a day or time; it comes back on its own.
     /// A snooze is a scheduled change, never a due-date move (OAuth login only).
     Snooze(nestr_cli::commands::scheduled::SnoozeArgs),
     /// End a snooze now: the label goes back on and the item returns to its list.

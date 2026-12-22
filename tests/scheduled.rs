@@ -177,12 +177,27 @@ async fn cancel_deletes_the_change() {
 // ---- library: the rules -------------------------------------------------------
 
 #[test]
-fn until_takes_only_an_iso_day() {
-    for good in ["2026-12-21", "2028-02-29", "2000-02-29", "2026-04-30"] {
-        assert_eq!(scheduled::parse_iso_day(good).unwrap(), good);
+fn when_takes_a_day_or_a_date_time_as_typed() {
+    for good in [
+        "2026-12-21",
+        "2028-02-29",
+        "2000-02-29",
+        "2026-04-30",
+        "2026-12-21T15:00",
+        "2026-12-21T00:00",
+        "2026-12-21T23:59:59",
+        "2026-12-21T15:00Z",
+        "2026-12-21T15:00:00Z",
+        // What the API answers can be sent back.
+        "2026-12-21T15:00:00.000Z",
+        "2026-12-21T15:00+02:00",
+        "2026-12-21T15:00:30-05:30",
+        "2026-12-21T15:00+14:00",
+    ] {
+        assert_eq!(scheduled::parse_when(good).unwrap(), good);
     }
     for bad in [
-        "2026-12-21T00:00:00Z",
+        "",
         "21-12-2026",
         "2026-13-01",
         "2026-12-32",
@@ -191,8 +206,31 @@ fn until_takes_only_an_iso_day() {
         "2026-02-29",
         "2026-04-31",
         "2100-02-29",
+        "2026-02-30T10:00",
+        "2026-02-30T10:00Z",
+        "2026-12-21T",
+        "2026-12-21T15",
+        "2026-12-21T9:00",
+        "2026-12-21T24:00",
+        "2026-12-21T23:60",
+        "2026-12-21T15:00:60",
+        "2026-12-21T15:00:00.",
+        "2026-12-21T15:00.5",
+        "2026-12-21 15:00",
+        "2026-12-21t15:00",
+        "2026-12-21T15:00z",
+        "2026-12-21T15:00+1",
+        "2026-12-21T15:00+0100",
+        "2026-12-21T15:00+15:00",
+        "2026-12-21T15:00+01:60",
+        "2026-12-21T15:00+01:00Z",
+        "2026-12-21T15:00 ",
+        "2026-12-21T15:00\n",
+        "T15:00",
+        "15:00",
+        "2026-12-21T15:0\u{0660}",
     ] {
-        assert!(scheduled::parse_iso_day(bad).is_err(), "{bad}");
+        assert!(scheduled::parse_when(bad).is_err(), "{bad:?}");
     }
 }
 
@@ -781,4 +819,199 @@ async fn scheduled_list_maps_each_flag_to_its_query_param() {
         "{}",
         out.stdout
     );
+}
+
+/// `change`, set for a time.
+fn timed(id: &str, nest: &str, op: &str, label: &str, at: &str) -> Value {
+    let mut c = change(id, nest, op, label);
+    c["at"] = json!(at);
+    c["hasTime"] = json!(true);
+    c
+}
+
+/// The table line holding `needle`.
+fn line<'a>(out: &'a str, needle: &str) -> &'a str {
+    out.lines()
+        .find(|l| l.contains(needle))
+        .unwrap_or_else(|| panic!("no line with {needle}:\n{out}"))
+}
+
+#[tokio::test]
+async fn snooze_sends_a_time_as_typed_and_says_the_moment() {
+    // Without an offset, with Z, and with an offset: none is converted.
+    for (typed, spoken) in [
+        ("2026-12-21T15:00", "2026-12-21 at 15:00"),
+        ("2026-12-21T14:00:00Z", "2026-12-21 at 14:00:00Z"),
+        ("2026-12-21T15:00+01:00", "2026-12-21 at 15:00+01:00"),
+    ] {
+        let server = MockServer::start().await;
+        let row = timed("c1", "n1", "addLabel", "now", "2026-12-21T14:00:00.000Z");
+        Mock::given(method("POST"))
+            .and(path("/api/users/me/scheduled-changes"))
+            .and(body_json(json!({
+                "nestId": "n1", "op": "addLabel", "label": "now", "at": typed, "snooze": true
+            })))
+            .respond_with(
+                ResponseTemplate::new(201)
+                    .set_body_json(json!({ "status": "success", "data": row })),
+            )
+            .expect(2)
+            .mount(&server)
+            .await;
+        let home = profile_home(&server);
+        let args = ["snooze", "n1", "--until", typed, "--label", "now"];
+        let out = nestr(&home, &args).await;
+        assert!(out.ok, "{}", out.stderr);
+        let want = format!("comes back on {spoken} (2026-12-21T14:00:00.000Z). Change c1");
+        assert!(out.stdout.contains(&want), "{}", out.stdout);
+
+        let json_out = nestr(&home, &[&args[..], &["-o", "json"]].concat()).await;
+        let v: Value = serde_json::from_str(&json_out.stdout).unwrap();
+        assert_eq!(v, row);
+    }
+}
+
+#[tokio::test]
+async fn scheduled_add_and_move_send_a_time_as_typed() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/users/me/scheduled-changes"))
+        .and(body_json(json!({
+            "nestId": "n1", "op": "addLabel", "label": "now", "at": "2026-12-21T09:30"
+        })))
+        .respond_with(ok(timed(
+            "c1",
+            "n1",
+            "addLabel",
+            "now",
+            "2026-12-21T08:30:00.000Z",
+        )))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("PATCH"))
+        .and(path("/api/users/me/scheduled-changes/c1"))
+        .and(body_json(json!({ "at": "2026-12-22T16:00" })))
+        .respond_with(ok(timed(
+            "c1",
+            "n1",
+            "addLabel",
+            "now",
+            "2026-12-22T15:00:00.000Z",
+        )))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let home = profile_home(&server);
+    let add = nestr(
+        &home,
+        &[
+            "scheduled",
+            "add",
+            "n1",
+            "--op",
+            "add",
+            "--label",
+            "now",
+            "--at",
+            "2026-12-21T09:30",
+        ],
+    )
+    .await;
+    assert!(add.ok, "{}", add.stderr);
+    assert!(
+        add.stdout.contains(
+            "Scheduled for 2026-12-21 at 09:30 (2026-12-21T08:30:00.000Z): 'now' goes on nest n1."
+        ),
+        "{}",
+        add.stdout
+    );
+    let mv = nestr(
+        &home,
+        &["scheduled", "move", "c1", "--at", "2026-12-22T16:00"],
+    )
+    .await;
+    assert!(mv.ok, "{}", mv.stderr);
+    assert!(
+        mv.stdout
+            .contains("Moved to 2026-12-22 at 16:00 (2026-12-22T15:00:00.000Z). Change c1."),
+        "{}",
+        mv.stdout
+    );
+}
+
+#[tokio::test]
+async fn scheduled_list_tells_a_time_from_a_day() {
+    let server = MockServer::start().await;
+    // The same instant twice: midnight chosen as a time, and the start of a day.
+    let rows = json!([
+        change("cday", "n1", "addLabel", "now"),
+        timed("ctime", "n2", "addLabel", "now", "2026-12-20T23:00:00.000Z")
+    ]);
+    Mock::given(method("GET"))
+        .and(path("/api/users/me/scheduled-changes"))
+        .respond_with(ok(rows.clone()))
+        .mount(&server)
+        .await;
+    let home = profile_home(&server);
+    let out = nestr(&home, &["scheduled", "list"]).await;
+    assert!(out.ok, "{}", out.stderr);
+    assert!(out.stdout.contains("SET FOR"), "{}", out.stdout);
+    let words = |id| -> Vec<&str> { line(&out.stdout, id).split_whitespace().collect() };
+    assert!(words("cday").contains(&"day"), "{}", out.stdout);
+    assert!(words("ctime").contains(&"time"), "{}", out.stdout);
+    assert!(words("ctime").contains(&"2026-12-20T23:00:00.000Z"));
+
+    let json_out = nestr(&home, &["scheduled", "list", "-o", "json"]).await;
+    let v: Value = serde_json::from_str(&json_out.stdout).unwrap();
+    assert_eq!(v, rows);
+}
+
+#[tokio::test]
+async fn due_tells_a_snooze_to_a_time_from_one_to_a_day() {
+    let server = MockServer::start().await;
+    let rows = json!([
+        { "_id": "d1", "title": "Report", "reason": "overdue", "date": "2026-12-10T23:59:59.000Z" },
+        { "_id": "d2", "title": "Call", "reason": "snoozed", "date": "2026-12-20T23:00:00.000Z", "label": "now" },
+        { "_id": "d3", "title": "Mail", "reason": "snoozed", "date": "2026-12-21T14:00:00.000Z", "label": "now", "hasTime": true }
+    ]);
+    Mock::given(method("GET"))
+        .and(path("/api/users/me/due"))
+        .respond_with(ok(rows.clone()))
+        .mount(&server)
+        .await;
+    let home = profile_home(&server);
+    let out = nestr(&home, &["due"]).await;
+    assert!(out.ok, "{}", out.stderr);
+    let words = |id| -> Vec<&str> { line(&out.stdout, id).split_whitespace().collect() };
+    assert!(words("d2").contains(&"day"), "{}", out.stdout);
+    assert!(words("d3").contains(&"time"), "{}", out.stdout);
+    assert!(words("d3").contains(&"2026-12-21T14:00:00.000Z"));
+    // A due date is neither, and a list without snoozes has no such column.
+    assert!(!words("d1").contains(&"day") && !words("d1").contains(&"time"));
+    let overdue = nestr(&home, &["due", "--reason", "overdue"]).await;
+    assert!(!overdue.stdout.contains("SET FOR"), "{}", overdue.stdout);
+
+    let json_out = nestr(&home, &["due", "-o", "json"]).await;
+    let v: Value = serde_json::from_str(&json_out.stdout).unwrap();
+    assert_eq!(v, rows);
+}
+
+#[tokio::test]
+async fn an_impossible_time_is_refused_before_any_request() {
+    let server = MockServer::start().await;
+    let home = profile_home(&server);
+    for args in [
+        &["snooze", "n1", "--until", "2026-12-21T25:00"][..],
+        &["scheduled", "move", "c1", "--at", "2026-02-30T10:00"],
+    ] {
+        let out = nestr(&home, args).await;
+        assert!(!out.ok);
+        assert!(
+            out.stderr.contains("YYYY-MM-DDTHH:mm for a time"),
+            "{}",
+            out.stderr
+        );
+    }
+    assert!(server.received_requests().await.unwrap().is_empty());
 }
