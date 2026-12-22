@@ -1289,10 +1289,12 @@ pub fn agent_mode(data: &Value, output: OutputFormat) -> Result<()> {
                 println!("Cleared this nest's own mode; the agent inherits again.");
                 return Ok(());
             }
-            let mode = clean_text(&m.mode.unwrap_or_default());
-            match &m.source {
-                Some(src) => println!("mode: {mode}  ({})", clean_text(src)),
-                None => println!("mode: {mode}"),
+            if let Some(mode) = &m.mode {
+                let mode = clean_text(mode);
+                match &m.source {
+                    Some(src) => println!("mode: {mode}  ({})", clean_text(src)),
+                    None => println!("mode: {mode}"),
+                }
             }
             if let Some(r) = &m.recheck {
                 println!("recheck: {}", clean_text(r));
@@ -1305,6 +1307,12 @@ pub fn agent_mode(data: &Value, output: OutputFormat) -> Result<()> {
             }
             if let Some(n) = &m.next_run_at {
                 println!("next run: {}", clean_text(n));
+            }
+            if let Some(c) = &m.complexity {
+                println!("complexity: {}", clean_text(c));
+            }
+            if m.mode.is_none() {
+                println!("The mode and schedule are unchanged.");
             }
         }
     }

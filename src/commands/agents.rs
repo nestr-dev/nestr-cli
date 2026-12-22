@@ -48,7 +48,8 @@ pub enum AgentsCmd {
     },
     /// What connectors an agent can use, and why not when it can't.
     Connectors { agent_id: String },
-    /// How an agent operates on a nest: reactive or autonomous on a cadence.
+    /// How an agent operates on a nest: reactive or autonomous on a cadence, and
+    /// how capable a model its runs there may use.
     Mode {
         #[command(subcommand)]
         cmd: ModeCmd,
@@ -64,6 +65,15 @@ pub enum AgentsCmd {
         /// Only this role.
         #[arg(long, value_name = "ROLE_ID", conflicts_with = "mine")]
         role: Option<String>,
+        /// Only the roles in this circle and its sub-circles, with the circle's total
+        /// and its share of the workspace. Not with --role or --mine.
+        #[arg(
+            long,
+            value_name = "CIRCLE_ID",
+            conflicts_with_all = ["role", "mine"],
+            value_parser = clap::builder::NonEmptyStringValueParser::new()
+        )]
+        circle: Option<String>,
         /// Only the roles the calling agent fills.
         #[arg(long)]
         mine: bool,
@@ -91,6 +101,7 @@ pub fn parse_month(s: &str) -> std::result::Result<String, String> {
 pub struct UsageQuery {
     pub month: Option<String>,
     pub role: Option<String>,
+    pub circle: Option<String>,
     pub mine: bool,
 }
 
@@ -105,6 +116,9 @@ pub async fn fetch_usage(
     }
     if let Some(r) = &q.role {
         params.push(("roleId", r));
+    }
+    if let Some(c) = &q.circle {
+        params.push(("circleId", c));
     }
     if q.mine {
         params.push(("mine", "true"));
@@ -130,8 +144,9 @@ fn usage_row(name: &str, circle: &str, v: &Value) -> Vec<String> {
     ]
 }
 
-/// `agents usage` as text: one row per role you may read, then the buckets that
-/// make up the rest of the workspace total (left out when empty), then the total.
+/// `agents usage` as text: one row per role you may read, the circle's total when
+/// one circle was asked for, then the buckets that make up the rest of the workspace
+/// total (left out when empty), then the total.
 pub fn usage_text(data: &Value) -> String {
     let s = |k: &str| data.get(k).and_then(Value::as_str).unwrap_or("");
     let mut rows: Vec<Vec<String>> = data
@@ -152,6 +167,15 @@ pub fn usage_text(data: &Value) -> String {
                 .collect()
         })
         .unwrap_or_default();
+    // Left out by the server for the anchor circle, whose total is the workspace's.
+    let circle = data.get("circle").filter(|c| c.is_object());
+    let circle_name = circle
+        .and_then(|c| c.get("circleName").or_else(|| c.get("circleId")))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if let Some(c) = circle {
+        rows.push(usage_row("Circle total", circle_name, c));
+    }
     for (key, label) in [
         ("otherRoles", "Other roles"),
         ("noRole", "No role"),
@@ -186,6 +210,16 @@ pub fn usage_text(data: &Value) -> String {
         rows,
     ));
     let mut notes = Vec::new();
+    if let Some(share) = circle
+        .and_then(|c| c.get("shareOfWorkspace"))
+        .and_then(Value::as_f64)
+    {
+        notes.push(format!(
+            "{} used {:.1}% of the workspace's AI tokens.",
+            render::clean_text(circle_name),
+            share * 100.0
+        ));
+    }
     if !s("perRoleCompleteFrom").is_empty() {
         notes.push(format!(
             "Per-role figures are complete from {}.",
@@ -239,28 +273,37 @@ pub enum ModeCmd {
         #[arg(long)]
         nest: String,
     },
-    /// Set an agent's mode on a nest (needs a user or OAuth login, not an API key).
+    /// Set an agent's mode on a nest, the ceiling on its model, or both (needs a user
+    /// or OAuth login, not an API key).
     Set {
         agent_id: String,
         /// The role, project or task this setting is for.
         #[arg(long)]
         nest: String,
-        /// reactive acts when triggered; autonomous works on a cadence.
+        /// reactive acts when triggered; autonomous works on a cadence. Leave it out
+        /// to change only --complexity.
         #[arg(long, value_enum)]
-        mode: AgentMode,
-        /// Required with autonomous: "continuous", or an RRULE such as
-        /// FREQ=WEEKLY;BYDAY=MO,WE,FR (hourly, daily and weekly are shorthand).
+        mode: Option<AgentMode>,
+        /// Required with autonomous: hourly, daily, weekly, or an RRULE such as
+        /// FREQ=WEEKLY;BYDAY=MO,WE,FR. The most often is every 15 minutes:
+        /// FREQ=MINUTELY;INTERVAL=15.
         #[arg(long, required_if_eq("mode", "autonomous"))]
         recheck: Option<String>,
         /// ISO date-time the schedule starts at; also sets the time of day it runs.
         /// A value with no offset is read as local time in --tz. Defaults to now.
-        #[arg(long, requires = "recheck")]
+        #[arg(long)]
         start: Option<String>,
         /// IANA time zone the schedule keeps its local time in (default UTC).
-        #[arg(long, requires = "recheck")]
+        #[arg(long)]
         tz: Option<String>,
+        /// Ceiling on how capable a model the agent's own runs on this nest may use.
+        /// easy: always the cheapest. medium: the cheapest or the mid model. hard: any
+        /// model. auto: no ceiling of its own, though scheduled runs stop at medium.
+        /// Without --mode only the ceiling changes and the schedule keeps running.
+        #[arg(long, value_parser = ["auto", "easy", "medium", "hard"])]
+        complexity: Option<String>,
     },
-    /// Clear a nest's own setting so the agent inherits again.
+    /// Clear a nest's own setting, ceiling included, so the agent inherits again.
     Clear {
         agent_id: String,
         #[arg(long)]
@@ -340,33 +383,47 @@ pub fn update_body(changes: AgentChanges) -> crate::error::Result<Value> {
     Ok(Value::Object(body))
 }
 
-/// Assemble the `PUT /nests/:id/agents/:userId/mode` body. `None` clears the
-/// nest's own setting. The cadence only travels with autonomous: the server
-/// ignores it on reactive, and sending it there reads as a schedule never set.
+/// The `PUT /nests/:id/agents/:userId/mode` body that clears the nest's own setting.
+pub fn clear_mode_body() -> Value {
+    json!({ "mode": null })
+}
+
+/// Assemble the `PUT /nests/:id/agents/:userId/mode` body that sets a mode, a
+/// complexity ceiling, or both. The cadence only travels with autonomous: the server
+/// ignores it on reactive, and sending it there reads as a schedule never set. With
+/// no mode only the ceiling is sent, because naming the cadence again restarts it.
 pub fn mode_body(
     mode: Option<AgentMode>,
     recheck: Option<String>,
     start: Option<String>,
     tz: Option<String>,
+    complexity: Option<String>,
 ) -> crate::error::Result<Value> {
+    let mut body = Map::new();
+    if mode != Some(AgentMode::Autonomous) && (recheck.is_some() || start.is_some() || tz.is_some())
+    {
+        return Err(NestrError::Validation(
+            "--recheck, --start and --tz only apply to --mode autonomous".into(),
+        ));
+    }
     match mode {
-        None => Ok(json!({ "mode": null })),
+        None if complexity.is_none() => {
+            return Err(NestrError::Validation(
+                "Nothing to set: pass --mode, --complexity, or both.".into(),
+            ));
+        }
+        None => {}
         Some(AgentMode::Reactive) => {
-            if recheck.is_some() || start.is_some() || tz.is_some() {
-                return Err(NestrError::Validation(
-                    "--recheck, --start and --tz only apply to --mode autonomous".into(),
-                ));
-            }
-            Ok(json!({ "mode": "reactive" }))
+            body.insert("mode".into(), "reactive".into());
         }
         Some(AgentMode::Autonomous) => {
             let Some(recheck) = recheck else {
                 return Err(NestrError::Validation(
-                    "--mode autonomous needs --recheck (continuous, or an RRULE such as FREQ=DAILY)"
+                    "--mode autonomous needs --recheck (hourly, daily, weekly, or an RRULE \
+                     such as FREQ=DAILY; at most every 15 minutes)"
                         .into(),
                 ));
             };
-            let mut body = Map::new();
             body.insert("mode".into(), "autonomous".into());
             body.insert("recheck".into(), recheck.into());
             if let Some(s) = start {
@@ -375,9 +432,12 @@ pub fn mode_body(
             if let Some(t) = tz {
                 body.insert("tzid".into(), t.into());
             }
-            Ok(Value::Object(body))
         }
     }
+    if let Some(c) = complexity {
+        body.insert("complexity".into(), c.into());
+    }
+    Ok(Value::Object(body))
 }
 
 pub async fn fetch_list(client: &NestrClient, ws: &str) -> crate::error::Result<Value> {
@@ -532,9 +592,19 @@ pub async fn run(cmd: AgentsCmd, g: &GlobalArgs) -> Result<()> {
             };
             render::output_agent_reach(&data, &agent_id, connections.as_ref(), cfg.output)?;
         }
-        AgentsCmd::Usage { month, role, mine } => {
+        AgentsCmd::Usage {
+            month,
+            role,
+            circle,
+            mine,
+        } => {
             let ws = cfg.require_workspace()?;
-            let q = UsageQuery { month, role, mine };
+            let q = UsageQuery {
+                month,
+                role,
+                circle,
+                mine,
+            };
             let data = fetch_usage(&client, ws, &q).await?;
             match cfg.output {
                 crate::config::OutputFormat::Json => render::print_json(&data)?,
@@ -554,15 +624,16 @@ pub async fn run(cmd: AgentsCmd, g: &GlobalArgs) -> Result<()> {
                 recheck,
                 start,
                 tz,
+                complexity,
             } => {
                 safety::enforce_read_only(g.read_only, "agents mode set")?;
-                let body = mode_body(Some(mode), recheck, start, tz)?;
+                let body = mode_body(mode, recheck, start, tz, complexity)?;
                 let data = set_mode(&client, &nest, &agent_id, &body).await?;
                 render::agent_mode(&data, cfg.output)?;
             }
             ModeCmd::Clear { agent_id, nest } => {
                 safety::enforce_read_only(g.read_only, "agents mode clear")?;
-                let body = mode_body(None, None, None, None)?;
+                let body = clear_mode_body();
                 let data = set_mode(&client, &nest, &agent_id, &body).await?;
                 render::agent_mode(&data, cfg.output)?;
             }

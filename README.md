@@ -113,7 +113,7 @@ Besides your request, every API call carries three identifying headers: `User-Ag
 | `templates` | list the templates offered at a nest; capture an item as a template |
 | `links`, `insights`, `hints`, `export` | graph links, metrics, hint counts, JSON dumps |
 | `webhooks` | workspace event subscriptions |
-| `agents`, `connectors` | run agents and set their cadence, read AI usage per role; connect outside tools to roles |
+| `agents`, `connectors` | run agents, set their cadence and model ceiling, read AI usage per role or circle; connect outside tools to roles |
 
 Run `nestr <group> --help` for subcommands. A fuller command map with per-group notes lives in [`skills/shared/reference.md`](skills/shared/reference.md).
 

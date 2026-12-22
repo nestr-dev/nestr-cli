@@ -162,7 +162,7 @@ async fn mode_get_hits_nest_scoped_route() {
 
 #[test]
 fn mode_body_reactive_sends_mode_only() {
-    let body = agents::mode_body(Some(AgentMode::Reactive), None, None, None).unwrap();
+    let body = agents::mode_body(Some(AgentMode::Reactive), None, None, None, None).unwrap();
     assert_eq!(body, json!({"mode":"reactive"}));
 }
 
@@ -172,6 +172,7 @@ fn mode_body_reactive_rejects_a_cadence() {
         Some(AgentMode::Reactive),
         Some("FREQ=DAILY".into()),
         None,
+        None,
         None
     )
     .is_err());
@@ -179,7 +180,7 @@ fn mode_body_reactive_rejects_a_cadence() {
 
 #[test]
 fn mode_body_autonomous_requires_recheck() {
-    assert!(agents::mode_body(Some(AgentMode::Autonomous), None, None, None).is_err());
+    assert!(agents::mode_body(Some(AgentMode::Autonomous), None, None, None, None).is_err());
 }
 
 #[test]
@@ -189,6 +190,7 @@ fn mode_body_autonomous_carries_cadence_start_and_tz() {
         Some("FREQ=WEEKLY;BYDAY=MO,WE,FR".into()),
         Some("2026-10-19T09:00:00".into()),
         Some("Europe/Amsterdam".into()),
+        None,
     )
     .unwrap();
     assert_eq!(
@@ -204,7 +206,7 @@ fn mode_body_autonomous_carries_cadence_start_and_tz() {
 
 #[test]
 fn mode_body_clear_sends_null_mode() {
-    let body = agents::mode_body(None, None, None, None).unwrap();
+    let body = agents::clear_mode_body();
     assert_eq!(body, json!({"mode":null}));
 }
 
@@ -214,11 +216,11 @@ async fn set_mode_puts_body_and_returns_hints() {
     Mock::given(method("PUT"))
         .and(path("/nests/n1/agents/a1/mode"))
         .and(body_json(
-            json!({"mode":"autonomous","recheck":"continuous"}),
+            json!({"mode":"autonomous","recheck":"hourly"}),
         ))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "status":"success",
-            "data":{"agentUserId":"a1","nestId":"n1","mode":"autonomous","recheck":"continuous",
+            "data":{"agentUserId":"a1","nestId":"n1","mode":"autonomous","recheck":"FREQ=HOURLY;INTERVAL=1",
                     "start":null,"tzid":null,"nextRunAt":null},
             "hints":[{"type":"agent_prefer_scheduled_task","severity":"info",
                       "label":"Prefer a repeating task for a recurring job."}]
@@ -228,13 +230,14 @@ async fn set_mode_puts_body_and_returns_hints() {
     let client = NestrClient::new(server.uri(), "tok").unwrap();
     let body = agents::mode_body(
         Some(AgentMode::Autonomous),
-        Some("continuous".into()),
+        Some("hourly".into()),
+        None,
         None,
         None,
     )
     .unwrap();
     let data = agents::set_mode(&client, "n1", "a1", &body).await.unwrap();
-    assert_eq!(data["recheck"], "continuous");
+    assert_eq!(data["recheck"], "FREQ=HOURLY;INTERVAL=1");
     assert_eq!(
         client.notices()[0]["hints"][0]["label"],
         "Prefer a repeating task for a recurring job."
@@ -253,7 +256,7 @@ async fn clear_mode_returns_cleared() {
         .mount(&server)
         .await;
     let client = NestrClient::new(server.uri(), "tok").unwrap();
-    let body = agents::mode_body(None, None, None, None).unwrap();
+    let body = agents::clear_mode_body();
     let data = agents::set_mode(&client, "n1", "a1", &body).await.unwrap();
     assert_eq!(data["cleared"], true);
     assert!(client.notices().is_empty());
@@ -561,7 +564,7 @@ async fn usage_reads_one_month_for_one_role() {
     let q = agents::UsageQuery {
         month: Some("2026-11".into()),
         role: Some("r1".into()),
-        mine: false,
+        ..Default::default()
     };
     let data = agents::fetch_usage(&client, "ws1", &q).await.unwrap();
     assert_eq!(data["roles"][0]["roleId"], "r1");
@@ -617,5 +620,209 @@ fn usage_month_must_be_yyyy_mm() {
     assert!(agents::parse_month("2026-11").is_ok());
     for bad in ["2026-13", "2026-1", "26-11", "2026/11", "2026-00"] {
         assert!(agents::parse_month(bad).is_err(), "{bad} should be refused");
+    }
+}
+
+fn circle_usage_fixture() -> serde_json::Value {
+    let mut data = usage_fixture();
+    data["circle"] = json!({
+        "circleId": "c1", "circleName": "Finance", "aiTokens": 1250,
+        "inputLlmTokens": 400000, "outputLlmTokens": 9000, "runs": 12,
+        "shareOfWorkspace": 1250.0 / 1570.0,
+        "perDay": [{"date": "2026-11-01", "aiTokens": 50}]
+    });
+    data
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn usage_of_a_circle_shows_its_total_and_share() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/workspaces/ws/ai-usage"))
+        .and(wiremock::matchers::query_param("circleId", "c1"))
+        .and(wiremock::matchers::query_param_is_missing("roleId"))
+        .and(wiremock::matchers::query_param_is_missing("mine"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"status": "success", "data": circle_usage_fixture()})),
+        )
+        .expect(2)
+        .mount(&server)
+        .await;
+    let args = ["agents", "usage", "--circle", "c1"];
+
+    let out = run_cli(&server.uri(), &args);
+    assert!(out.status.success(), "{out:?}");
+    let text = String::from_utf8(out.stdout).unwrap();
+    let total = text.lines().find(|l| l.contains("Circle total")).unwrap();
+    assert!(
+        total.contains("Finance") && total.contains("1250"),
+        "{text}"
+    );
+    assert!(
+        text.contains("Finance used 79.6% of the workspace"),
+        "{text}"
+    );
+
+    let out = run_cli(&server.uri(), &[&["-o", "json"], &args[..]].concat());
+    assert!(out.status.success(), "{out:?}");
+    let data: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(data, circle_usage_fixture());
+}
+
+#[test]
+fn usage_text_without_a_circle_has_no_circle_row() {
+    let text = agents::usage_text(&usage_fixture());
+    assert!(!text.contains("Circle total"), "{text}");
+    assert!(!text.contains('%'), "{text}");
+}
+
+// The server refuses a circle together with a role or mine, so neither is sent.
+#[tokio::test(flavor = "multi_thread")]
+async fn usage_circle_is_refused_with_role_or_mine() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount(&server)
+        .await;
+    for extra in [&["--role", "r1"][..], &["--mine"][..]] {
+        let args = [&["agents", "usage", "--circle", "c1"], extra].concat();
+        assert!(!run_cli(&server.uri(), &args).status.success(), "{args:?}");
+    }
+    // An unset shell variable must not read as the whole workspace.
+    let out = run_cli(&server.uri(), &["agents", "usage", "--circle", ""]);
+    assert!(!out.status.success());
+}
+
+// ── agents mode: the complexity ceiling ──
+
+#[test]
+fn mode_body_carries_complexity_with_either_mode() {
+    let hard = || Some("hard".to_string());
+    assert_eq!(
+        agents::mode_body(Some(AgentMode::Reactive), None, None, None, hard()).unwrap(),
+        json!({"mode":"reactive","complexity":"hard"})
+    );
+    assert_eq!(
+        agents::mode_body(
+            Some(AgentMode::Autonomous),
+            Some("daily".into()),
+            None,
+            None,
+            hard()
+        )
+        .unwrap(),
+        json!({"mode":"autonomous","recheck":"daily","complexity":"hard"})
+    );
+}
+
+// The retired word is no longer offered, but what the user types still goes out.
+#[test]
+fn mode_body_leaves_the_cadence_to_the_server() {
+    let body = agents::mode_body(
+        Some(AgentMode::Autonomous),
+        Some("continuous".into()),
+        None,
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(body["recheck"], "continuous");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mode_set_complexity_alone_sends_only_the_ceiling() {
+    let server = MockServer::start().await;
+    let stored = json!({"agentUserId":"a1","nestId":"n1","complexity":"easy"});
+    Mock::given(method("PUT"))
+        .and(path("/api/nests/n1/agents/a1/mode"))
+        .and(body_json(json!({"complexity":"easy"})))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"status": "success", "data": stored.clone()})),
+        )
+        .expect(2)
+        .mount(&server)
+        .await;
+    let args = [
+        "agents",
+        "mode",
+        "set",
+        "a1",
+        "--nest",
+        "n1",
+        "--complexity",
+        "easy",
+    ];
+
+    let out = run_cli(&server.uri(), &args);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap(),
+        "complexity: easy\nThe mode and schedule are unchanged.\n"
+    );
+
+    let out = run_cli(&server.uri(), &[&["-o", "json"], &args[..]].concat());
+    assert!(out.status.success(), "{out:?}");
+    let data: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(data, stored);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mode_get_shows_the_ceiling() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/nests/n1/agents/a1/mode"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "status":"success",
+            "data":{"agentUserId":"a1","nestId":"n1","mode":"reactive","recheck":null,
+                    "start":null,"tzid":null,"nextRunAt":null,"complexity":"medium",
+                    "source":"default"}
+        })))
+        .mount(&server)
+        .await;
+    let out = run_cli(
+        &server.uri(),
+        &["agents", "mode", "get", "a1", "--nest", "n1"],
+    );
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap(),
+        "mode: reactive  (default)\ncomplexity: medium\n"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mode_set_refuses_what_it_cannot_set() {
+    let server = MockServer::start().await;
+    Mock::given(method("PUT"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount(&server)
+        .await;
+    for (extra, want) in [
+        (&[][..], "Nothing to set"),
+        (&["--recheck", "daily"][..], "--mode autonomous"),
+        (
+            &["--complexity", "easy", "--recheck", "daily"][..],
+            "--mode autonomous",
+        ),
+        (
+            &["--complexity", "easy", "--start", "2026-10-19T09:00:00"][..],
+            "--mode autonomous",
+        ),
+        (
+            &["--complexity", "easy", "--tz", "Europe/Amsterdam"][..],
+            "--mode autonomous",
+        ),
+        (&["--mode", "autonomous"][..], "--recheck"),
+        (&["--complexity", "extreme"][..], "medium"),
+    ] {
+        let args = [&["agents", "mode", "set", "a1", "--nest", "n1"], extra].concat();
+        let out = run_cli(&server.uri(), &args);
+        assert!(!out.status.success(), "{args:?}");
+        let err = String::from_utf8_lossy(&out.stderr).to_string();
+        assert!(err.contains(want), "{args:?}: {err}");
     }
 }
