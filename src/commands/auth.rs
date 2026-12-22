@@ -1,7 +1,8 @@
 use anyhow::{bail, Result};
 
 use crate::api_client::NestrClient;
-use crate::config::{self, AuthKind, CredentialStorage};
+use crate::config::{self, AuthKind, CredentialStorage, Profile};
+use crate::error::NestrError;
 use crate::{keyring_store, oauth};
 
 /// `nestr auth login [profile]` — (re)run the browser PKCE flow for a profile.
@@ -37,19 +38,71 @@ pub async fn run_login(profile: Option<String>) -> Result<()> {
     Ok(())
 }
 
+/// The profile's own credential. `config::resolve` would let `NESTR_API_KEY` win, and
+/// logout would then end that key's session instead of the profile's.
+async fn stored_bearer(name: &str, p: &Profile) -> Result<Option<String>> {
+    Ok(match (p.auth, p.credential_storage) {
+        (AuthKind::ApiKey, CredentialStorage::File) => p.api_key.clone(),
+        (AuthKind::ApiKey, CredentialStorage::OsStore) => {
+            keyring_store::get_secret(name, "api_key")?
+        }
+        (AuthKind::OAuth, storage) => {
+            let tokens = match storage {
+                CredentialStorage::File => p.oauth_tokens.clone(),
+                CredentialStorage::OsStore => oauth::load_tokens_keyring(name)?,
+            };
+            let Some(tokens) = tokens else {
+                return Ok(None);
+            };
+            let (bearer, _) = oauth::resolve_token(
+                name,
+                &p.token_url(),
+                &p.client_id(),
+                storage,
+                Some(&tokens),
+                false,
+            )
+            .await?;
+            Some(bearer)
+        }
+    })
+}
+
+/// End the profile's session on the server. A session the server already rejects is
+/// over, and any 2xx reply counts, JSON or not.
+async fn end_session(name: &str) -> Result<()> {
+    let p = config::load_profile(name)?;
+    if let Some(bearer) = stored_bearer(name, &p).await? {
+        let reply = NestrClient::new(p.api_base(), &bearer)?
+            .get::<serde_json::Value>("/users/me/logout", &[])
+            .await;
+        match reply {
+            Ok(_)
+            | Err(
+                NestrError::Auth(_)
+                | NestrError::NonJson {
+                    status: 200..=299, ..
+                },
+            ) => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(())
+}
+
 /// `nestr auth logout [profile]` — invalidate server-side and clear local creds.
 pub async fn run_logout(profile: Option<String>, yes: bool) -> Result<()> {
     let global = config::load_config().unwrap_or_default();
     let name = profile.unwrap_or(global.default_profile);
     crate::safety::confirm_destructive(&format!("Log out profile '{name}'?"), yes)?;
 
-    // Best-effort server-side invalidation.
-    if let Ok(cfg) = config::resolve(Some(&name), None, None, None, None).await {
-        if let Ok(client) = NestrClient::new(cfg.api_base, &cfg.bearer) {
-            let _ = client
-                .get::<serde_json::Value>("/users/me/logout", &[])
-                .await;
-        }
+    // Best effort: the local credentials go either way.
+    if let Err(e) = end_session(&name).await {
+        eprintln!(
+            "warning: could not end the session on the server, so it may stay valid until it \
+             expires: {}",
+            crate::render::sanitize(&format!("{e:#}"))
+        );
     }
 
     keyring_store::delete_profile(&name);

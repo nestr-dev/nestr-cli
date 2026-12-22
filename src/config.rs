@@ -218,8 +218,16 @@ fn write_secure_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
         .and_then(|s| s.to_str())
         .unwrap_or("profile");
     let tmp = dir.join(format!(".{stem}.{}.tmp", std::process::id()));
+    // A leftover from a killed run would keep its own mode, and a symlink would be
+    // followed, so clear the name and insist on creating the file.
+    match std::fs::remove_file(&tmp) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+            return Err(e).with_context(|| format!("removing stale {}", tmp.display()));
+        }
+        _ => {}
+    }
     let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
+    opts.write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
@@ -718,5 +726,29 @@ workspace_id = "ws1"
             assert_eq!(mode & 0o777, 0o600);
         }
         std::env::remove_var("NESTR_HOME");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn secure_write_does_not_reuse_a_leftover_temp_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let tmp = dir
+            .path()
+            .join(format!(".p.toml.{}.tmp", std::process::id()));
+        let path = dir.path().join("p.toml");
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+
+        std::fs::write(&tmp, "old").unwrap();
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o644)).unwrap();
+        write_secure_atomic(&path, b"new").unwrap();
+        assert_eq!(mode(&path), 0o600);
+
+        let elsewhere = dir.path().join("elsewhere");
+        std::fs::write(&elsewhere, "untouched").unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &tmp).unwrap();
+        write_secure_atomic(&path, b"newer").unwrap();
+        assert_eq!(std::fs::read(&elsewhere).unwrap(), b"untouched");
+        assert_eq!(std::fs::read(&path).unwrap(), b"newer");
     }
 }

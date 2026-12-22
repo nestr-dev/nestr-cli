@@ -302,7 +302,8 @@ async fn main() {
     #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
     if let Err(e) = run().await {
-        eprintln!("Error: {e:#}");
+        // Some errors quote the server's reply.
+        eprintln!("Error: {}", nestr_cli::render::sanitize(&format!("{e:#}")));
         let code = match e.downcast_ref::<nestr_cli::error::NestrError>() {
             Some(nestr_cli::error::NestrError::AnchorNotFound(_)) => {
                 nestr_cli::commands::activity::EXIT_ANCHOR_NOT_FOUND

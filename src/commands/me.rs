@@ -47,9 +47,10 @@ pub async fn run(g: &GlobalArgs) -> Result<()> {
         let username = v.get("username").and_then(|u| u.as_str()).unwrap_or("-");
         let id = v.get("_id").and_then(|i| i.as_str()).unwrap_or("-");
         println!(
-            "{}  <{}>  [{id}]",
+            "{}  <{}>  [{}]",
             render::clean_text(name),
-            render::clean_text(username)
+            render::clean_text(username),
+            render::clean_text(id)
         );
         let ws = if cfg.workspace_id.is_empty() {
             "(none — full account)"

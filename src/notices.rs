@@ -14,7 +14,7 @@ use colored::Colorize;
 use serde_json::{Map, Value};
 
 use crate::config::OutputFormat;
-use crate::render::clean_text;
+use crate::render::{clean_text, escape_json_controls};
 
 /// The envelope keys that carry notices, in the order they print.
 pub const NOTICE_KEYS: &[&str] = &["warnings", "searchWarnings", "appliedDefaults", "hints"];
@@ -66,7 +66,7 @@ pub fn emit(notices: &Map<String, Value>, output: OutputFormat) {
     match output {
         OutputFormat::Json => {
             if let Ok(s) = serde_json::to_string(notices) {
-                eprintln!("{s}");
+                eprintln!("{}", escape_json_controls(s));
             }
         }
         OutputFormat::Text => {

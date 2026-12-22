@@ -64,7 +64,7 @@ On `propose-update` and `modify`, each list stands on its own. Passing
 are; passing `--domain` replaces the domains and leaves the accountabilities.
 A list you don't pass is never dropped. The CLI only sends a list when you give
 it at least one value, so to remove items use
-`nestr tensions parts children delete`.
+`nestr tensions parts children delete` (it asks first; pass `--yes` once confirmed).
 
 Review exactly what will change before you submit:
 

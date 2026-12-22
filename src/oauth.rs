@@ -1,4 +1,4 @@
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
 use std::time::Duration;
@@ -20,6 +20,10 @@ pub const DEFAULT_CLIENT_ID: &str = "nestr-cli";
 const CLIENT_CONSUMER: &str = "nestr-cli";
 const CALLBACK_PORTS: &[u16] = &[21783, 24861, 27654, 31847, 38129];
 const SCOPES: &str = "user nest";
+/// How long one connection to the callback port may take to send its request line,
+/// and how long that line may be.
+const CALLBACK_READ_TIMEOUT: Duration = Duration::from_secs(2);
+const CALLBACK_MAX_LINE: u64 = 16 * 1024;
 
 /// Raw token response from the token endpoint.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -149,28 +153,29 @@ fn bind_callback_listener() -> Result<(TcpListener, u16)> {
     bail!("Could not bind any OAuth callback port (all in use).")
 }
 
+/// Wait for the browser to come back with this login's code. Anything else that
+/// reaches the port (a browser's speculative connection, a page guessing at it) is
+/// answered and ignored, so it can neither end the login nor hold it up.
 fn wait_for_callback_blocking(listener: TcpListener, expected_state: String) -> Result<String> {
     loop {
         let (stream, _) = listener.accept()?;
-        if let Some(code) = extract_and_respond(stream, &expected_state)? {
+        if let Some(code) = extract_and_respond(stream, &expected_state) {
             return Ok(code);
         }
     }
 }
 
-fn extract_and_respond(stream: TcpStream, expected_state: &str) -> Result<Option<String>> {
-    let mut reader = BufReader::new(&stream);
+fn extract_and_respond(stream: TcpStream, expected_state: &str) -> Option<String> {
+    stream.set_read_timeout(Some(CALLBACK_READ_TIMEOUT)).ok()?;
     let mut request_line = String::new();
-    reader.read_line(&mut request_line)?;
-    drop(reader);
+    BufReader::new((&stream).take(CALLBACK_MAX_LINE))
+        .read_line(&mut request_line)
+        .ok()?;
 
-    let path = request_line
-        .split_whitespace()
-        .nth(1)
-        .context("malformed HTTP request in OAuth callback")?;
+    let path = request_line.split_whitespace().nth(1)?;
     let Some(query) = path.split('?').nth(1) else {
         send_http_response(&stream, 204, "");
-        return Ok(None);
+        return None;
     };
     let params: std::collections::HashMap<String, String> =
         url::form_urlencoded::parse(query.as_bytes())
@@ -181,19 +186,20 @@ fn extract_and_respond(stream: TcpStream, expected_state: &str) -> Result<Option
         (Some(c), Some(s)) => (c.clone(), s.clone()),
         _ => {
             send_http_response(&stream, 204, "");
-            return Ok(None);
+            return None;
         }
     };
     if returned_state != expected_state {
         send_http_response(&stream, 400, "State mismatch.");
-        bail!("OAuth state mismatch — possible CSRF, aborting.");
+        eprintln!("Ignored a login callback that doesn't belong to this login (state mismatch).");
+        return None;
     }
     send_http_response(
         &stream,
         200,
         "<html><body><h2>Authentication successful</h2><p>You may close this tab.</p></body></html>",
     );
-    Ok(Some(code))
+    Some(code)
 }
 
 fn send_http_response(mut stream: &TcpStream, status: u16, body: &str) {
@@ -221,7 +227,7 @@ async fn post_token_form(token_url: &str, form: &[(&str, &str)]) -> Result<Token
     // fresh tokens; refuse to do so over cleartext http to a non-loopback host
     // (SEC: non-https url). This covers both browser_login and refresh().
     crate::validation::require_secure_credential_url(token_url).map_err(anyhow::Error::msg)?;
-    let client = reqwest::Client::builder()
+    let client = crate::validation::client_builder_for(token_url)
         .connect_timeout(std::time::Duration::from_secs(10))
         .timeout(std::time::Duration::from_secs(60))
         // Don't follow redirects: a redirect from the (validated) token endpoint could
@@ -238,8 +244,16 @@ async fn post_token_form(token_url: &str, form: &[(&str, &str)]) -> Result<Token
         .await?;
     if !resp.status().is_success() {
         let status = resp.status();
+        let content_type = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .map(String::from);
         let body = resp.text().await.unwrap_or_default();
-        bail!("Token endpoint failed ({status}): {body}");
+        bail!(
+            "Token endpoint failed ({status}){}",
+            crate::error::body_snippet(content_type.as_deref(), &body)
+        );
     }
     resp.json::<TokenResponse>()
         .await
@@ -550,7 +564,7 @@ mod tests {
         };
         let err = resolve_token(
             "p",
-            "http://override.example/oauth/token",
+            "https://override.example/oauth/token",
             "client",
             CredentialStorage::File,
             Some(&expired),
@@ -571,7 +585,7 @@ mod tests {
         };
         let (tok, refreshed) = resolve_token(
             "p",
-            "http://override.example/oauth/token",
+            "https://override.example/oauth/token",
             "client",
             CredentialStorage::File,
             Some(&valid),
@@ -600,5 +614,46 @@ mod tests {
         };
         assert!(valid.is_valid());
         assert!(!expired.is_valid());
+    }
+
+    #[test]
+    fn callback_ignores_strays_and_still_takes_the_real_code() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(wait_for_callback_blocking(listener, "right".into()));
+        });
+        // Opened and closed without a request, then one left open and silent.
+        drop(TcpStream::connect(addr).unwrap());
+        let _silent = TcpStream::connect(addr).unwrap();
+        for query in ["code=forged&state=wrong", "code=real&state=right"] {
+            let mut s = TcpStream::connect(addr).unwrap();
+            write!(s, "GET /callback?{query} HTTP/1.1\r\n\r\n").unwrap();
+        }
+        let code = rx
+            .recv_timeout(Duration::from_secs(20))
+            .expect("a stray connection must not hold up the login")
+            .expect("a stray connection must not end the login");
+        assert_eq!(code, "real");
+    }
+
+    #[tokio::test]
+    async fn token_endpoint_error_is_cleaned_for_the_terminal() {
+        #[allow(deprecated)]
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::method("POST"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(400)
+                    .set_body_string("invalid_grant\u{1b}]0;x\u{07}\u{9b}31m"),
+            )
+            .mount(&server)
+            .await;
+        let err = post_token_form(&server.uri(), &[]).await.unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "Token endpoint failed (400 Bad Request): invalid_grant"
+        );
     }
 }

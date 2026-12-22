@@ -140,12 +140,7 @@ pub fn require_secure_credential_url(url: &str) -> std::result::Result<(), Strin
     // Real loopback only: `is_loopback()` covers all of 127.0.0.0/8 and ::1; for a
     // domain, accept exactly `localhost` — no DNS resolution, no substring/suffix
     // tricks, so `127.0.0.1.evil.com` and `localhost.evil.com` are *not* loopback.
-    let is_loopback = match parsed.host() {
-        Some(Host::Ipv4(ip)) => ip.is_loopback(),
-        Some(Host::Ipv6(ip)) => ip.is_loopback(),
-        Some(Host::Domain(d)) => d.eq_ignore_ascii_case("localhost"),
-        None => false,
-    };
+    let is_loopback = is_loopback(&parsed);
     let shown = parsed.host_str().unwrap_or(url);
 
     // `Url::parse` lowercases the scheme, so an uppercase `HTTP://` is matched here too.
@@ -161,6 +156,26 @@ pub fn require_secure_credential_url(url: &str) -> std::result::Result<(), Strin
             "refusing to send credentials over '{other}://' to '{shown}': only https is allowed \
              (or http to a loopback host such as localhost, 127.0.0.1, or ::1 for local development)."
         )),
+    }
+}
+
+fn is_loopback(url: &Url) -> bool {
+    match url.host() {
+        Some(Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(Host::Ipv6(ip)) => ip.is_loopback(),
+        Some(Host::Domain(d)) => d.eq_ignore_ascii_case("localhost"),
+        None => false,
+    }
+}
+
+/// An HTTP client builder for requests to `url`'s host. A loopback host is reached
+/// directly, never through a proxy from the environment (`HTTP_PROXY`): plain http is
+/// allowed to loopback only because that traffic stays on the machine.
+pub fn client_builder_for(url: &str) -> reqwest::ClientBuilder {
+    let builder = reqwest::Client::builder();
+    match Url::parse(url) {
+        Ok(u) if is_loopback(&u) => builder.no_proxy(),
+        _ => builder,
     }
 }
 

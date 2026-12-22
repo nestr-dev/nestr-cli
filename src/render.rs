@@ -10,16 +10,34 @@ use crate::views::{
     OccurrenceView, PartView, RoleView, StatusView, TensionView, UserView, WebhookView,
 };
 
+/// Write DEL and the C1 controls in serialized JSON as `\u00XX`. serde_json escapes
+/// only the controls below 0x20, and some terminals act on a raw C1 byte (U+009B is
+/// CSI). In JSON these characters can only sit inside a string, so the document
+/// still parses to the same data.
+pub fn escape_json_controls(json: String) -> String {
+    if !json.contains(|c| matches!(c, '\u{7f}'..='\u{9f}')) {
+        return json;
+    }
+    let mut out = String::with_capacity(json.len() + 16);
+    for c in json.chars() {
+        match c {
+            '\u{7f}'..='\u{9f}' => out.push_str(&format!("\\u{:04x}", c as u32)),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
 pub fn format_json(rows: &[Value]) -> Result<String> {
-    Ok(serde_json::to_string_pretty(rows)?)
+    Ok(escape_json_controls(serde_json::to_string_pretty(rows)?))
 }
 
 /// Pretty JSON; a single element renders as a bare object (nicer for `get`).
 pub fn format_json_auto(rows: &[Value]) -> Result<String> {
-    if rows.len() == 1 {
-        Ok(serde_json::to_string_pretty(&rows[0])?)
+    if let [row] = rows {
+        Ok(escape_json_controls(serde_json::to_string_pretty(row)?))
     } else {
-        Ok(serde_json::to_string_pretty(rows)?)
+        format_json(rows)
     }
 }
 
@@ -51,7 +69,10 @@ pub fn render_object(
 
 /// Pretty-print a raw value as-is (array or object) — the `-o json` path.
 pub fn print_json(value: &Value) -> Result<()> {
-    println!("{}", serde_json::to_string_pretty(value)?);
+    println!(
+        "{}",
+        escape_json_controls(serde_json::to_string_pretty(value)?)
+    );
     Ok(())
 }
 
@@ -237,7 +258,7 @@ pub fn output_nest_detail(data: &Value, host: &str, output: OutputFormat) -> Res
         OutputFormat::Json => print_json(data)?,
         OutputFormat::Text => {
             let n: CompactNest = serde_json::from_value(data.clone()).unwrap_or_default();
-            println!("{}  [{}]", clean_text(&n.title), n.id);
+            println!("{}  [{}]", clean_text(&n.title), clean_text(&n.id));
             if let Some(p) = n.purpose.as_deref().filter(|s| !s.is_empty()) {
                 println!("purpose: {}", clean_text(p));
             }
@@ -245,10 +266,10 @@ pub fn output_nest_detail(data: &Value, host: &str, output: OutputFormat) -> Res
                 println!("labels: {}", clean_text(&n.labels_str()));
             }
             if let Some(s) = &n.start {
-                println!("start: {s}");
+                println!("start: {}", clean_text(s));
             }
             if let Some(d) = &n.due {
-                println!("due: {d}");
+                println!("due: {}", clean_text(d));
             }
             if n.all_day == Some(true) {
                 println!("all-day: true");
@@ -258,7 +279,7 @@ pub fn output_nest_detail(data: &Value, host: &str, output: OutputFormat) -> Res
             }
             let labels = crate::views::label_codes(&n.labels);
             if let Some(url) = nest_url(host, n.parent_id.as_deref(), &n.id, &labels) {
-                println!("url: {url}");
+                println!("url: {}", sanitize(&url));
             }
             print_hints(data);
         }
@@ -556,12 +577,12 @@ pub fn role_detail(data: &Value, output: OutputFormat) -> Result<()> {
         OutputFormat::Json => print_json(data)?,
         OutputFormat::Text => {
             let r: RoleView = serde_json::from_value(data.clone()).unwrap_or_default();
-            println!("{}  [{}]", clean_text(&r.title), r.id);
+            println!("{}  [{}]", clean_text(&r.title), clean_text(&r.id));
             if let Some(p) = r.purpose.as_deref().filter(|s| !s.is_empty()) {
                 println!("purpose: {}", clean_text(p));
             }
             if let Some(pid) = &r.parent_id {
-                println!("parent: {pid}");
+                println!("parent: {}", clean_text(pid));
             }
             let acc = r.acc_titles();
             if !acc.is_empty() {
@@ -669,7 +690,7 @@ pub fn tension_detail(data: &Value, output: OutputFormat) -> Result<()> {
         OutputFormat::Json => print_json(data)?,
         OutputFormat::Text => {
             let t: TensionView = serde_json::from_value(data.clone()).unwrap_or_default();
-            println!("{}  [{}]", clean_text(&t.title), t.id);
+            println!("{}  [{}]", clean_text(&t.title), clean_text(&t.id));
             if let Some(s) = &t.status {
                 println!("status: {}", clean_text(s));
             }
@@ -788,9 +809,9 @@ pub fn output_status(data: &Value, output: OutputFormat) -> Result<()> {
             for r in &s.responses {
                 println!(
                     "  {}: {} {}",
-                    r.user_id.as_deref().unwrap_or("-"),
+                    clean_text(r.user_id.as_deref().unwrap_or("-")),
                     clean_text(r.response.as_deref().unwrap_or("none")),
-                    r.voted_at.as_deref().unwrap_or("")
+                    clean_text(r.voted_at.as_deref().unwrap_or(""))
                 );
             }
             if let Some(a) = &s.autoapprove {
@@ -1091,7 +1112,10 @@ pub fn emit_meta(meta: Option<&Value>, output: OutputFormat) {
         return;
     }
     if let Some(m) = meta.filter(|m| m.as_object().is_some_and(|o| !o.is_empty())) {
-        eprintln!("{}", serde_json::json!({ "meta": m }));
+        eprintln!(
+            "{}",
+            escape_json_controls(serde_json::json!({ "meta": m }).to_string())
+        );
     }
 }
 
@@ -1213,7 +1237,7 @@ pub fn webhook_detail(data: &Value, output: OutputFormat) -> Result<()> {
             println!(
                 "{}  [{}]",
                 clean_text(&w.url.clone().unwrap_or_default()),
-                w.id
+                clean_text(&w.id)
             );
             println!(
                 "{} {}",
@@ -1224,10 +1248,10 @@ pub fn webhook_detail(data: &Value, output: OutputFormat) -> Result<()> {
                 println!("label: {}", clean_text(l));
             }
             if let Some(a) = &w.ancestor_id {
-                println!("ancestor: {a}");
+                println!("ancestor: {}", clean_text(a));
             }
             if let Some(c) = &w.created_at {
-                println!("created: {c}");
+                println!("created: {}", clean_text(c));
             }
             if w.trigger_count.is_some() || w.error_count.is_some() {
                 println!(
@@ -1273,7 +1297,7 @@ pub fn agent_detail(data: &Value, output: OutputFormat) -> Result<()> {
         OutputFormat::Json => print_json(data)?,
         OutputFormat::Text => {
             let a: AgentView = serde_json::from_value(data.clone()).unwrap_or_default();
-            println!("{}  [{}]", clean_text(&a.name()), a.id);
+            println!("{}  [{}]", clean_text(&a.name()), clean_text(&a.id));
             println!("kind: {}", a.kind());
         }
     }
@@ -1316,7 +1340,7 @@ pub fn agent_run(data: &Value, output: OutputFormat) -> Result<()> {
         OutputFormat::Json => print_json(data)?,
         OutputFormat::Text => {
             let nest = data.get("nestId").and_then(Value::as_str).unwrap_or("");
-            println!("Agent dispatched on {nest}.");
+            println!("Agent dispatched on {}.", clean_text(nest));
             match data.get("watchUrl").and_then(Value::as_str) {
                 // URLs skip clean_text: its entity decoding would mangle `&…` query params.
                 Some(url) => println!("Watch it at {}", sanitize(url)),
@@ -1472,7 +1496,7 @@ pub fn connector_detail(data: &Value, output: OutputFormat) -> Result<()> {
         OutputFormat::Json => print_json(data)?,
         OutputFormat::Text => {
             let c: ConnectorView = serde_json::from_value(data.clone()).unwrap_or_default();
-            println!("{}  [{}]", clean_text(&c.name), c.id);
+            println!("{}  [{}]", clean_text(&c.name), clean_text(&c.id));
             println!(
                 "{} via {}",
                 clean_text(&c.type_.clone().unwrap_or_default()),
@@ -1627,7 +1651,7 @@ pub fn connection_bound(data: &Value, output: OutputFormat) -> Result<()> {
     match output {
         OutputFormat::Json => print_json(data)?,
         OutputFormat::Text => {
-            let id = data.get("_id").and_then(Value::as_str).unwrap_or("");
+            let id = clean_text(data.get("_id").and_then(Value::as_str).unwrap_or(""));
             println!("Connection created [{id}].");
             // connectorNestId since connectors left domains; domainId on older servers.
             let nest = data
@@ -1641,7 +1665,7 @@ pub fn connection_bound(data: &Value, output: OutputFormat) -> Result<()> {
                     .and_then(Value::as_bool)
                     == Some(true);
                 let verb = if created { "created" } else { "found" };
-                println!("connector: {nest} ({verb})");
+                println!("connector: {} ({verb})", clean_text(nest));
             }
             println!(
                 "Nobody can use it until an account is connected: run `nestr connectors connections link {id}` and give the link to a person to open."
@@ -2119,5 +2143,24 @@ mod tests {
     fn format_table_cleans_cell_escapes() {
         let out = format_table(&["T"], vec![vec!["x\u{1b}]0;pwn\u{07}y".to_string()]]);
         assert!(!out.contains('\u{1b}') && !out.contains('\u{07}'));
+    }
+
+    #[test]
+    fn json_output_escapes_the_controls_serde_leaves_raw() {
+        let v = json!({"title": "a\u{9b}31mb\u{7f}c\u{1b}d \u{a0}é"});
+        for out in [
+            format_json(std::slice::from_ref(&v)).unwrap(),
+            format_json_auto(std::slice::from_ref(&v)).unwrap(),
+        ] {
+            assert!(
+                !out.contains(|c: char| c.is_control() && c != '\n'),
+                "{out:?}"
+            );
+            assert!(out.contains("\\u009b") && out.contains("\\u007f"));
+            assert!(out.contains("\u{a0}é"), "ordinary text is left alone");
+        }
+        let back: Value =
+            serde_json::from_str(&format_json_auto(std::slice::from_ref(&v)).unwrap()).unwrap();
+        assert_eq!(back, v);
     }
 }

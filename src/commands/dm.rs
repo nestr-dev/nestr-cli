@@ -208,7 +208,7 @@ fn print_thread(data: &Value) {
     println!(
         "{}  [{}]",
         render::clean_text(t.title.as_deref().unwrap_or("")),
-        t.id
+        render::clean_text(&t.id)
     );
     println!(
         "  status: {}",
@@ -318,7 +318,7 @@ pub async fn run(cmd: DmCmd, g: &GlobalArgs) -> Result<()> {
             let data = post_message(&client, &thread_id, &body).await?;
             render::render_object(&data, out, |d| {
                 let p: PostView = serde_json::from_value(d.clone()).unwrap_or_default();
-                println!("Posted [{}]", p.id);
+                println!("Posted [{}]", render::clean_text(&p.id));
             })?;
         }
         DmCmd::Update {
