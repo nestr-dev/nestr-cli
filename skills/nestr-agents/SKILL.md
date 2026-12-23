@@ -89,13 +89,16 @@ LLM tokens behind them; `-o json` adds a per-day series for each role. Circle ad
 see the roles in their circle and its sub-circles, workspace admins every role, and an
 agent the roles it fills; anyone else gets a 403. Roles not listed (ones you may not
 read, or not asked for with `--role` or `--circle`) are summed into one "Other roles"
-row, so the role rows and these always add up to the workspace total. A run counts once
-it finishes, so a run still going is not in the numbers yet.
+row. The role rows, "Other roles", "No role" (runs not tied to a role) and "Before
+tracking" (runs from before usage was split by role) add up to the workspace total; the
+last three are left out when empty. A run counts once it finishes, so a run still going
+is not in the numbers yet.
 
-`--circle` adds a "Circle total" row and the circle's share of the workspace's AI
-tokens (`circle` in `-o json`, where `shareOfWorkspace` runs from 0 to 1). You need to
-be an admin of that circle or of one above it. It doesn't combine with `--role` or
-`--mine`. For the anchor circle there is no circle row: its total is the workspace total.
+`--circle` adds a "Circle total" row, a subtotal of the role rows above it that must not
+be added to the others, and the circle's share of the workspace's AI tokens (`circle` in
+`-o json`, where `shareOfWorkspace` runs from 0 to 1). You need to be an admin of that
+circle or of one above it. It doesn't combine with `--role` or `--mine`. For the anchor
+circle there is no circle row: its total is the workspace total.
 
 ## Reactive or autonomous
 

@@ -283,7 +283,7 @@ async fn api_key_run_surfaces_server_refusal() {
 // --read-only must stop a write before any request: expect(0) fails the test if
 // the PUT fires. An api-key file profile keeps client resolution off the network.
 #[tokio::test]
-async fn read_only_blocks_mode_set_before_writing() {
+async fn read_only_blocks_mode_set_and_clear_before_writing() {
     use nestr_cli::commands::GlobalArgs;
     use nestr_cli::config::{save_profile, AuthKind, CredentialStorage, Profile};
 
@@ -317,17 +317,29 @@ async fn read_only_blocks_mode_set_before_writing() {
         yes: true,
         ..Default::default()
     };
-    let cmd = agents::AgentsCmd::Mode {
-        cmd: agents::ModeCmd::Clear {
-            agent_id: "a1".into(),
-            nest: "n1".into(),
-        },
+    let set = agents::ModeCmd::Set {
+        agent_id: "a1".into(),
+        nest: "n1".into(),
+        mode: None,
+        recheck: None,
+        start: None,
+        tz: None,
+        complexity: Some("easy".into()),
     };
-    let err = agents::run(cmd, &g).await.unwrap_err();
-    assert!(
-        err.to_string().contains("read-only"),
-        "expected a read-only error, got: {err}"
-    );
+    let clear = agents::ModeCmd::Clear {
+        agent_id: "a1".into(),
+        nest: "n1".into(),
+    };
+    for (cmd, name) in [(set, "agents mode set"), (clear, "agents mode clear")] {
+        let err = agents::run(agents::AgentsCmd::Mode { cmd }, &g)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("read-only") && err.contains(name),
+            "expected a read-only error for {name}, got: {err}"
+        );
+    }
 
     std::env::remove_var("NESTR_HOME");
 }
@@ -624,12 +636,22 @@ fn usage_month_must_be_yyyy_mm() {
 }
 
 fn circle_usage_fixture() -> serde_json::Value {
+    // Two roles, so no row has the same numbers as the circle total.
     let mut data = usage_fixture();
+    data["roles"].as_array_mut().unwrap().push(json!({
+        "roleId": "r2", "roleName": "Payer", "circleName": "Payments",
+        "aiTokens": 250, "inputLlmTokens": 100000, "outputLlmTokens": 2000, "runs": 3,
+        "perDay": [{"date": "2026-11-01", "aiTokens": 10}]
+    }));
+    data["otherRoles"]["aiTokens"] = json!(50);
+    data["workspaceTotal"] = json!({
+        "aiTokens": 1570, "inputLlmTokens": 500002, "outputLlmTokens": 11002, "runs": 18
+    });
     data["circle"] = json!({
-        "circleId": "c1", "circleName": "Finance", "aiTokens": 1250,
-        "inputLlmTokens": 400000, "outputLlmTokens": 9000, "runs": 12,
-        "shareOfWorkspace": 1250.0 / 1570.0,
-        "perDay": [{"date": "2026-11-01", "aiTokens": 50}]
+        "circleId": "c1", "circleName": "Finance", "aiTokens": 1500,
+        "inputLlmTokens": 500000, "outputLlmTokens": 11000, "runs": 15,
+        "shareOfWorkspace": 0.955,
+        "perDay": [{"date": "2026-11-01", "aiTokens": 60}]
     });
     data
 }
@@ -655,12 +677,14 @@ async fn usage_of_a_circle_shows_its_total_and_share() {
     assert!(out.status.success(), "{out:?}");
     let text = String::from_utf8(out.stdout).unwrap();
     let total = text.lines().find(|l| l.contains("Circle total")).unwrap();
+    for want in ["Finance", "1500", "15", "500000", "11000"] {
+        assert!(
+            total.split_whitespace().any(|cell| cell == want),
+            "missing {want}: {text}"
+        );
+    }
     assert!(
-        total.contains("Finance") && total.contains("1250"),
-        "{text}"
-    );
-    assert!(
-        text.contains("Finance used 79.6% of the workspace"),
+        text.contains("Finance used 95.5% of the workspace"),
         "{text}"
     );
 
@@ -731,42 +755,71 @@ fn mode_body_leaves_the_cadence_to_the_server() {
     assert_eq!(body["recheck"], "continuous");
 }
 
+// auto is the only way to drop just the ceiling, so it has to go out as typed.
 #[tokio::test(flavor = "multi_thread")]
 async fn mode_set_complexity_alone_sends_only_the_ceiling() {
-    let server = MockServer::start().await;
-    let stored = json!({"agentUserId":"a1","nestId":"n1","complexity":"easy"});
-    Mock::given(method("PUT"))
-        .and(path("/api/nests/n1/agents/a1/mode"))
-        .and(body_json(json!({"complexity":"easy"})))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_json(json!({"status": "success", "data": stored.clone()})),
-        )
-        .expect(2)
-        .mount(&server)
-        .await;
-    let args = [
-        "agents",
-        "mode",
-        "set",
-        "a1",
-        "--nest",
-        "n1",
-        "--complexity",
-        "easy",
-    ];
+    for level in ["auto", "easy", "medium", "hard"] {
+        let server = MockServer::start().await;
+        let stored = json!({"agentUserId":"a1","nestId":"n1","complexity":level});
+        Mock::given(method("PUT"))
+            .and(path("/api/nests/n1/agents/a1/mode"))
+            .and(body_json(json!({"complexity":level})))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"status": "success", "data": stored.clone()})),
+            )
+            .expect(2)
+            .mount(&server)
+            .await;
+        let args = [
+            &["agents", "mode", "set", "a1", "--nest", "n1"][..],
+            &["--complexity", level],
+        ]
+        .concat();
 
-    let out = run_cli(&server.uri(), &args);
-    assert!(out.status.success(), "{out:?}");
-    assert_eq!(
-        String::from_utf8(out.stdout).unwrap(),
-        "complexity: easy\nThe mode and schedule are unchanged.\n"
-    );
+        let out = run_cli(&server.uri(), &args);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap(),
+            format!("complexity: {level}\nThe mode and schedule are unchanged.\n")
+        );
 
-    let out = run_cli(&server.uri(), &[&["-o", "json"], &args[..]].concat());
-    assert!(out.status.success(), "{out:?}");
-    let data: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(data, stored);
+        let out = run_cli(&server.uri(), &[&["-o", "json"], &args[..]].concat());
+        assert!(out.status.success(), "{out:?}");
+        let data: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(data, stored);
+    }
+}
+
+// Resolving the client can refresh an expired login. This profile can't be resolved at
+// all, so a flag error proves the flags were checked first.
+#[tokio::test]
+async fn mode_set_checks_flags_before_resolving_the_client() {
+    let g = nestr_cli::commands::GlobalArgs {
+        profile: Some("a-profile-that-does-not-exist".into()),
+        yes: true,
+        ..Default::default()
+    };
+    let set = |start: Option<&str>, complexity: Option<&str>| agents::AgentsCmd::Mode {
+        cmd: agents::ModeCmd::Set {
+            agent_id: "a1".into(),
+            nest: "n1".into(),
+            mode: None,
+            recheck: None,
+            start: start.map(Into::into),
+            tz: None,
+            complexity: complexity.map(Into::into),
+        },
+    };
+    let err = agents::run(set(None, None), &g).await.unwrap_err();
+    assert!(err.to_string().contains("Nothing to set"), "{err}");
+    let err = agents::run(set(Some("2026-10-19T09:00:00"), Some("easy")), &g)
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("--mode autonomous"), "{err}");
+    // Valid flags get as far as the client, which this profile can't provide.
+    let err = agents::run(set(None, Some("easy")), &g).await.unwrap_err();
+    assert!(!err.to_string().contains("--mode"), "{err}");
 }
 
 #[tokio::test(flavor = "multi_thread")]

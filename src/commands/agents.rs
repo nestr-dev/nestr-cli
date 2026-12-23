@@ -298,7 +298,8 @@ pub enum ModeCmd {
         tz: Option<String>,
         /// Ceiling on how capable a model the agent's own runs on this nest may use.
         /// easy: always the cheapest. medium: the cheapest or the mid model. hard: any
-        /// model. auto: no ceiling of its own, though scheduled runs stop at medium.
+        /// model. auto: no ceiling of its own, so one set on a role or circle above
+        /// applies; with none there either, only scheduled runs are capped, at medium.
         /// Without --mode only the ceiling changes and the schedule keeps running.
         #[arg(long, value_parser = ["auto", "easy", "medium", "hard"])]
         complexity: Option<String>,
@@ -531,6 +532,28 @@ pub async fn set_mode(
 }
 
 pub async fn run(cmd: AgentsCmd, g: &GlobalArgs) -> Result<()> {
+    // Resolving the client can refresh an expired login, so a wrong flag is refused
+    // before that: it needs no request and shouldn't surface as a login error.
+    if let AgentsCmd::Mode {
+        cmd:
+            ModeCmd::Set {
+                mode,
+                recheck,
+                start,
+                tz,
+                complexity,
+                ..
+            },
+    } = &cmd
+    {
+        mode_body(
+            *mode,
+            recheck.clone(),
+            start.clone(),
+            tz.clone(),
+            complexity.clone(),
+        )?;
+    }
     let (cfg, client) = resolve_client(g).await?;
     match cmd {
         AgentsCmd::List => {
