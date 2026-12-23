@@ -119,8 +119,10 @@ them out.
 
 A missing `paging` notice says nothing on these commands:
 
-- `nests recurrence occurrences`: `hasMore` and `nextCursorMs` are in the output itself;
-  read on with `--cursor`.
+- `nests recurrence occurrences`: `hasMore`, `nextCursorMs` and `truncated` are in the
+  output itself. While `hasMore` is true, read on with `--cursor <nextCursorMs>`, but stop
+  when `truncated` is true: `hasMore` stays true there and the same cursor returns the same
+  page. Text output says so; `-o json` only has the field.
 - `nests members` and `nests series points`: they print a `meta` line on stderr instead.
 - `activity`, `labels activity`, `queues threads`, `waiting`, `due` and `scheduled list`:
   the API caps them and has no next page, and they don't say when they are cut off.
@@ -138,8 +140,10 @@ the latest activity first, `tensions mine`, `tensions awaiting-consent` and post
 
 Pages can still overlap. Rows that tie on the sort field can repeat or go missing: rows
 made in one batch can share a `createdAt`, and many rows have no due date. So can rows on
-a list that changes while you read it. Drop repeats by `_id`, and if you sort, pick a field
-that differs per row.
+a list that changes while you read it. Drop repeats by `_id`, or by `id` where a list uses
+that (`dm list`, `nests activity`). Don't do this on `links list`: a nest linked in more
+than one way has a row for each relation and direction, all with the same `_id`. If you
+sort, pick a field that differs per row.
 
 With `--unread` or `--read` the server filters after it cuts the page, so a page can
 hold fewer rows than `--limit`, and no total is shown. Go by the footer or the notice.
