@@ -105,20 +105,41 @@ whatever `--limit` says. When more rows follow, the CLI names the flag that read
 - text: the footer, e.g. `page 1/3 · 120 total · --page 2 for more`.
 - `-o json`: a `paging` notice on stderr, e.g.
   `{"paging":{"next":"--page 2","nextPage":2,"page":1,"total":120,"totalPages":3}}`.
-  No `paging` notice means the list ended, so repeat the command with `next` until
-  there is none.
+
+To read on, run the same command again with `next`. Replace the `--page`, `--skip` or
+`--before` it already has (giving a flag twice is an error) and keep everything else the
+same: ids, `--in`, filters, sort and `--limit`. The list has ended when a run **succeeds**
+(exit 0) and prints no `paging` notice. A failed run prints none either, and that says
+nothing about the list.
+
+For `dm show --unread` or `--read`, `next` is a whole command, because `dm show` can't turn
+the page: `nestr dm posts <threadId> --unread --page 2`. Run that instead of repeating
+`dm show`, and add the global flags you used (`-p`, `--host`, `-o json`): `next` leaves
+them out.
+
+A missing `paging` notice says nothing on these commands:
+
+- `nests recurrence occurrences`: `hasMore` and `nextCursorMs` are in the output itself;
+  read on with `--cursor`.
+- `nests members` and `nests series points`: they print a `meta` line on stderr instead.
+- `activity`, `labels activity`, `queues threads`, `waiting`, `due` and `scheduled list`:
+  the API caps them and has no next page, and they don't say when they are cut off.
 
 `--limit` and `--page` work on `search`, `nests children`, `projects list`, `roles list`,
 `circles list`/`roles`/`projects`/`posts`/`tensions`, `users roles`, `comments list`,
 `links list`, `workspaces list`, `tensions list`, `dm list` (200 a page at most) and
 `dm posts`. `tensions mine` and `tensions awaiting-consent` have `--page` only. Two
 lists read on another way: `notifications list` with `--skip`, `nests activity` with
-`--before <cursor>`. (`nests members` and `nests series points` print a `meta` line on
-stderr instead.)
+`--before <cursor>`.
 
-Numbered lists come oldest first unless you sort them, so that pages don't overlap. If
-you page with your own `--sort` or `sort:`, pick a field that differs per row (`title`,
-`createdAt`): rows that tie on it (no due date, say) can repeat or go missing.
+Most numbered lists come oldest first unless you sort them. The exceptions: `dm list` has
+the latest activity first, `tensions mine`, `tensions awaiting-consent` and posts read with
+`--unread` come newest first, and `links list` keeps its stored order.
+
+Pages can still overlap. Rows that tie on the sort field can repeat or go missing: rows
+made in one batch can share a `createdAt`, and many rows have no due date. So can rows on
+a list that changes while you read it. Drop repeats by `_id`, and if you sort, pick a field
+that differs per row.
 
 With `--unread` or `--read` the server filters after it cuts the page, so a page can
 hold fewer rows than `--limit`, and no total is shown. Go by the footer or the notice.

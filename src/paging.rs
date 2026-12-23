@@ -4,8 +4,8 @@
 //! that is cut off has to say so in both output modes ([`Paging::emit`]):
 //!
 //! - text: a footer under the table, on stdout.
-//! - json: a `paging` notice on stderr (see `notices`), only when there is more. Its
-//!   absence means the list ended here.
+//! - json: a `paging` notice on stderr (see `notices`), only when there is more. When
+//!   the command succeeded, its absence means the list ended here.
 
 use colored::Colorize;
 use serde_json::{json, Map, Value};

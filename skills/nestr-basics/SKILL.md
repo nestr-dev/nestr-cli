@@ -17,7 +17,7 @@ Full setup, global flags, and the command map:
 ```bash
 nestr search "quarterly review"          # search the active workspace
 nestr search "bug" --in <nestId>         # search within a nest subtree
-nestr search "bug" --page 2              # the next 50 results
+nestr search "bug" --in <nestId> --page 2   # the next 50 of those results
 nestr search "label:project completed:false" --strict   # fail on a mistyped filter
 nestr nests get <id>                     # read one nest (or several: id1,id2)
 nestr nests get <id> --hints             # plus its health signals (or --hints=summary)
@@ -230,7 +230,7 @@ nestr comments add <nestId> "## Status
 - blocked on auth review — see [the PR](https://example.com/pr/1)"            # markdown renders
 nestr comments list <nestId>                                                  # read the thread
 nestr comments list <nestId> --sort -createdAt                                # newest first
-nestr comments list <nestId> --page 2                                         # the next 50 comments
+nestr comments list <nestId> --sort -createdAt --page 2                       # the next 50, in the same order
 nestr comments list <nestId> --unread                                         # only what you have not read
 ```
 

@@ -87,8 +87,9 @@ async fn serve<R: wiremock::Respond + 'static>(route: &str, reply: R) -> MockSer
     server
 }
 
-/// Run `nestr -o <output> <args>` against the server; stdout and stderr.
-async fn nestr(server: &MockServer, output: &str, args: &[&str]) -> (String, String) {
+/// Run `nestr -o <output> <args>` against the server; whether it succeeded, stdout and
+/// stderr.
+async fn run(server: &MockServer, output: &str, args: &[&str]) -> (bool, String, String) {
     let home = tempfile::tempdir().unwrap();
     let profiles = home.path().join(".nestr").join("profiles");
     std::fs::create_dir_all(&profiles).unwrap();
@@ -112,9 +113,15 @@ async fn nestr(server: &MockServer, output: &str, args: &[&str]) -> (String, Str
         .output()
         .await
         .unwrap();
-    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-    assert!(out.status.success(), "{args:?}: {stderr}");
-    (String::from_utf8_lossy(&out.stdout).into_owned(), stderr)
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+    (out.status.success(), text(&out.stdout), text(&out.stderr))
+}
+
+/// `run` for a command that has to succeed; stdout and stderr.
+async fn nestr(server: &MockServer, output: &str, args: &[&str]) -> (String, String) {
+    let (ok, stdout, stderr) = run(server, output, args).await;
+    assert!(ok, "{args:?}: {stderr}");
+    (stdout, stderr)
 }
 
 /// The `paging` notice on stderr, which must be the only thing there.
@@ -249,22 +256,50 @@ async fn comments_sort_is_sent_and_takes_a_leading_dash() {
     assert_eq!(q["sort"], "-createdAt");
 }
 
-/// `count` unread rows on every page of a 3-page thread whose `meta` counts all posts.
-fn unread_reply(count: usize) -> ResponseTemplate {
+/// `count` matching rows on every page of a longer thread whose `meta` counts all posts.
+fn filtered_reply(count: usize, per_page: usize) -> ResponseTemplate {
     let rows: Vec<Value> = (0..count)
         .map(|i| json!({"_id": format!("p{i}")}))
         .collect();
     ResponseTemplate::new(200).set_body_json(json!({
         "status":"success","data":rows,
-        "meta":{"per_page":50,"total":120,"page":1,"total_pages":3,"unreadFiltered":true}
+        "meta":{"per_page":per_page,"total":TOTAL,"page":1,
+                "total_pages":TOTAL.div_ceil(per_page),"unreadFiltered":true}
     }))
+}
+
+#[tokio::test]
+async fn a_filtered_page_is_full_at_the_size_that_was_asked_for() {
+    let args = ["comments", "list", "n1", "--unread", "--limit", "10"];
+    let server = serve("/nests/n1/posts", filtered_reply(10, 10)).await;
+    let (_, stderr) = nestr(&server, "json", &args).await;
+    assert_eq!(notice(&stderr).unwrap()["next"], "--page 2");
+
+    let server = serve("/nests/n1/posts", filtered_reply(9, 10)).await;
+    assert_eq!(nestr(&server, "json", &args).await.1, "");
+}
+
+#[tokio::test]
+async fn read_comments_sorted_newest_first_go_on_after_a_short_page() {
+    let server = serve("/nests/n1/posts", filtered_reply(3, 50)).await;
+    let args = ["comments", "list", "n1", "--read"];
+    // Read comments come first by default, so there a short page is the last.
+    assert_eq!(nestr(&server, "json", &args).await.1, "");
+
+    let (_, stderr) = nestr(&server, "json", &with(&args, &["--sort", "-createdAt"])).await;
+    assert_eq!(notice(&stderr).unwrap()["next"], "--page 2");
+    let q = query(&server.received_requests().await.unwrap()[1]);
+    assert_eq!(
+        (q["unread"].as_str(), q["sort"].as_str()),
+        ("false", "-createdAt")
+    );
 }
 
 #[tokio::test]
 async fn unread_comments_never_show_the_unfiltered_total() {
     let args = ["comments", "list", "n1", "--unread"];
 
-    let server = serve("/nests/n1/posts", unread_reply(50)).await;
+    let server = serve("/nests/n1/posts", filtered_reply(50, 50)).await;
     let (stdout, _) = nestr(&server, "text", &args).await;
     assert!(stdout.contains("page 1 · --page 2 for more"), "{stdout}");
     assert!(!stdout.contains("120"), "{stdout}");
@@ -275,7 +310,7 @@ async fn unread_comments_never_show_the_unfiltered_total() {
     );
 
     // Unread comments come first, so a short page holds the last of them.
-    let server = serve("/nests/n1/posts", unread_reply(3)).await;
+    let server = serve("/nests/n1/posts", filtered_reply(3, 50)).await;
     let (stdout, _) = nestr(&server, "text", &args).await;
     assert!(!stdout.contains("page"), "{stdout}");
     assert!(notice(&nestr(&server, "json", &args).await.1).is_none());
@@ -296,12 +331,14 @@ async fn dm_show_points_at_dm_posts_for_the_rest() {
         }})),
     )
     .await;
-    let args = ["dm", "show", "t1", "--unread"];
-    let next = "nestr dm posts t1 --unread --page 2";
-    let (stdout, _) = nestr(&server, "text", &args).await;
-    assert!(stdout.contains(&format!("{next} for more")), "{stdout}");
-    let (_, stderr) = nestr(&server, "json", &args).await;
-    assert_eq!(notice(&stderr).unwrap()["next"], next);
+    for flag in ["--unread", "--read"] {
+        let args = ["dm", "show", "t1", flag];
+        let next = format!("nestr dm posts t1 {flag} --page 2");
+        let (stdout, _) = nestr(&server, "text", &args).await;
+        assert!(stdout.contains(&format!("{next} for more")), "{stdout}");
+        let (_, stderr) = nestr(&server, "json", &args).await;
+        assert_eq!(notice(&stderr).unwrap()["next"], next);
+    }
 }
 
 /// `dm list` sends no `meta`, and filters `unread` after cutting the page. Here only
@@ -332,6 +369,35 @@ async fn dm_list_unread_looks_past_a_page_the_filter_emptied() {
         read_all(&server, &["dm", "list", "--unread"]).await,
         ["row000", "row110"]
     );
+}
+
+#[tokio::test]
+async fn dm_list_unread_prints_nothing_when_the_look_ahead_fails() {
+    let reply = |req: &Request| match query(req).get("unread") {
+        Some(_) => dm_list_reply(req),
+        None => ResponseTemplate::new(500),
+    };
+    let server = serve("/users/me/dm", reply).await;
+    for output in ["text", "json"] {
+        let (ok, stdout, _) = run(&server, output, &["dm", "list", "--unread"]).await;
+        assert!(!ok);
+        assert_eq!(stdout, "");
+    }
+}
+
+#[tokio::test]
+async fn dm_list_unread_keeps_the_look_aheads_notices_to_itself() {
+    let reply = |req: &Request| {
+        let from = query(req).get("unread").map_or("look-ahead", |_| "page");
+        ResponseTemplate::new(200).set_body_json(json!({
+            "status":"success","data":[{"_id":"t1"}],"warnings":[{"message":from}]
+        }))
+    };
+    let server = serve("/users/me/dm", reply).await;
+    let (_, stderr) = nestr(&server, "json", &["dm", "list", "--unread"]).await;
+    assert!(stderr.contains(r#""message":"page""#), "{stderr}");
+    assert!(stderr.contains(r#""next":"--page 2""#), "{stderr}");
+    assert!(!stderr.contains("look-ahead"), "{stderr}");
 }
 
 #[tokio::test]

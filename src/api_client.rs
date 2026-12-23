@@ -203,6 +203,15 @@ impl NestrClient {
         self
     }
 
+    /// A copy that collects notices without printing them, for a request the CLI makes
+    /// for itself.
+    pub fn quiet(&self) -> Self {
+        Self {
+            print_notices: None,
+            ..self.clone()
+        }
+    }
+
     /// The notices collected so far, one map per response that carried any.
     pub fn notices(&self) -> Vec<serde_json::Map<String, Value>> {
         self.notices.lock().map(|n| n.clone()).unwrap_or_default()

@@ -207,7 +207,8 @@ pub async fn list_has_more(
         .filter(|(k, _)| !matches!(*k, "unread" | "page"))
         .collect();
     probe.push(("page", &next));
-    let data = fetch_list(client, &probe).await?;
+    // Quiet: its notices would be about a page nobody asked to see.
+    let data = fetch_list(&client.quiet(), &probe).await?;
     Ok(data.as_array().is_some_and(|a| !a.is_empty()))
 }
 
@@ -287,6 +288,10 @@ pub async fn run(cmd: DmCmd, g: &GlobalArgs) -> Result<()> {
                 params.push(("page", p));
             }
             let data = fetch_list(&client, &params).await?;
+            let rows = data.as_array().map_or(0, Vec::len);
+            // Before anything is printed: if this request fails, so does the command, and
+            // rows already on stdout would pass for the whole list.
+            let more = list_has_more(&client, &params, page_n, size, rows).await?;
             match out {
                 OutputFormat::Json => print_json(&data)?,
                 OutputFormat::Text => {
@@ -299,8 +304,6 @@ pub async fn run(cmd: DmCmd, g: &GlobalArgs) -> Result<()> {
                     }
                 }
             }
-            let rows = data.as_array().map_or(0, Vec::len);
-            let more = list_has_more(&client, &params, page_n, size, rows).await?;
             Paging::emit(Paging::numbered(page_n, more).as_ref(), rows, out);
         }
         DmCmd::Start { user, title } => {
