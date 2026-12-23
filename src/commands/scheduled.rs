@@ -178,7 +178,7 @@ pub fn parse_when(s: &str) -> std::result::Result<String, String> {
         Ok(s.to_string())
     } else {
         Err(format!(
-            "'{s}' is not a day or a time: use YYYY-MM-DD, or YYYY-MM-DDTHH:mm for a time"
+            "'{s}' is not a valid day or time: use YYYY-MM-DD, or YYYY-MM-DDTHH:mm for a time"
         ))
     }
 }

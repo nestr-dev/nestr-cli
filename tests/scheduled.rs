@@ -215,6 +215,7 @@ fn when_takes_a_day_or_a_date_time_as_typed() {
         "2026-12-21T23:60",
         "2026-12-21T15:00:60",
         "2026-12-21T15:00:00.",
+        "2026-12-21T15:00:00.1xZ",
         "2026-12-21T15:00.5",
         "2026-12-21 15:00",
         "2026-12-21t15:00",
@@ -943,9 +944,13 @@ async fn scheduled_add_and_move_send_a_time_as_typed() {
 #[tokio::test]
 async fn scheduled_list_tells_a_time_from_a_day() {
     let server = MockServer::start().await;
-    // The same instant twice: midnight chosen as a time, and the start of a day.
+    // The same instant each time: the start of a day (hasTime missing, then false), and
+    // midnight chosen as a time.
+    let mut explicit = change("cfalse", "n3", "addLabel", "now");
+    explicit["hasTime"] = json!(false);
     let rows = json!([
         change("cday", "n1", "addLabel", "now"),
+        explicit,
         timed("ctime", "n2", "addLabel", "now", "2026-12-20T23:00:00.000Z")
     ]);
     Mock::given(method("GET"))
@@ -959,6 +964,7 @@ async fn scheduled_list_tells_a_time_from_a_day() {
     assert!(out.stdout.contains("SET FOR"), "{}", out.stdout);
     let words = |id| -> Vec<&str> { line(&out.stdout, id).split_whitespace().collect() };
     assert!(words("cday").contains(&"day"), "{}", out.stdout);
+    assert!(words("cfalse").contains(&"day"), "{}", out.stdout);
     assert!(words("ctime").contains(&"time"), "{}", out.stdout);
     assert!(words("ctime").contains(&"2026-12-20T23:00:00.000Z"));
 
@@ -973,7 +979,8 @@ async fn due_tells_a_snooze_to_a_time_from_one_to_a_day() {
     let rows = json!([
         { "_id": "d1", "title": "Report", "reason": "overdue", "date": "2026-12-10T23:59:59.000Z" },
         { "_id": "d2", "title": "Call", "reason": "snoozed", "date": "2026-12-20T23:00:00.000Z", "label": "now" },
-        { "_id": "d3", "title": "Mail", "reason": "snoozed", "date": "2026-12-21T14:00:00.000Z", "label": "now", "hasTime": true }
+        { "_id": "d3", "title": "Mail", "reason": "snoozed", "date": "2026-12-21T14:00:00.000Z", "label": "now", "hasTime": true },
+        { "_id": "d4", "title": "Plan", "reason": "snoozed", "date": "2026-12-21T23:00:00.000Z", "label": "now", "hasTime": false }
     ]);
     Mock::given(method("GET"))
         .and(path("/api/users/me/due"))
@@ -986,6 +993,7 @@ async fn due_tells_a_snooze_to_a_time_from_one_to_a_day() {
     let words = |id| -> Vec<&str> { line(&out.stdout, id).split_whitespace().collect() };
     assert!(words("d2").contains(&"day"), "{}", out.stdout);
     assert!(words("d3").contains(&"time"), "{}", out.stdout);
+    assert!(words("d4").contains(&"day"), "{}", out.stdout);
     assert!(words("d3").contains(&"2026-12-21T14:00:00.000Z"));
     // A due date is neither, and a list without snoozes has no such column.
     assert!(!words("d1").contains(&"day") && !words("d1").contains(&"time"));
@@ -1004,11 +1012,22 @@ async fn an_impossible_time_is_refused_before_any_request() {
     for args in [
         &["snooze", "n1", "--until", "2026-12-21T25:00"][..],
         &["scheduled", "move", "c1", "--at", "2026-02-30T10:00"],
+        &[
+            "scheduled",
+            "add",
+            "n1",
+            "--op",
+            "add",
+            "--label",
+            "now",
+            "--at",
+            "2026-12-21T23:60",
+        ],
     ] {
         let out = nestr(&home, args).await;
         assert!(!out.ok);
         assert!(
-            out.stderr.contains("YYYY-MM-DDTHH:mm for a time"),
+            out.stderr.contains("is not a valid day or time"),
             "{}",
             out.stderr
         );

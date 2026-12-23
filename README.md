@@ -83,6 +83,8 @@ nestr snooze <id> --until 2027-01-04T09:00   # off today's plan, back then (or j
 nestr work                    # open projects + todos
 ```
 
+A snooze ends at the start of a day or at a time in your Nestr profile's time zone. Due changes are applied every five minutes, so an item can come back a few minutes late.
+
 ## Global flags
 
 | Flag | Purpose |

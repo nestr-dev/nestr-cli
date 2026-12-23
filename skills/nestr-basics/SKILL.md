@@ -96,7 +96,7 @@ nestr waiting                                    # what you are waiting on
 nestr due                                        # overdue, due today, later, snoozed
 nestr due --reason snoozed                       # just what you snoozed (overdue | due | snoozed)
 nestr snooze <id> --until 2026-12-21             # off Today/Waiting now, back on that day
-nestr snooze <id> --until 2026-12-21T15:00       # or at a time, on your own clock
+nestr snooze <id> --until 2026-12-21T15:00       # or at a time, in your Nestr profile's time zone
 nestr snooze <id> --until 2026-12-21 --label waiting   # say which list when it is on both
 nestr unsnooze <id>                              # end the snooze now: it is back on its list
 nestr scheduled list                             # pending snoozes and other scheduled changes
@@ -113,10 +113,12 @@ nestr scheduled cancel <changeId> --yes          # drop the snooze: it stays OFF
   `--label` it uses whichever of `now`/`waiting` the item carries.
 - **A day or a time** (`snooze --until`, `scheduled add --at`, `scheduled move --at`):
   - `YYYY-MM-DD` must be after today and means the start of that day in your time zone.
-    Work out "Monday" before calling. Use a day when no time was named.
+    Work out "Monday" before calling. Use a day only for a future day named without a time.
+  - For a part of today ("this afternoon", "tonight") a day is refused: pick a sensible
+    time later today and say which one you picked, or ask.
   - `YYYY-MM-DDTHH:mm` (seconds optional) is local time in the time zone of your Nestr
-    profile, UTC when it has none. Send it as the person said it; don't convert it. Later
-    today is fine, the past is refused.
+    profile, UTC when it has none. Send a time the person named as they said it; don't
+    convert it. Later today is fine, the past is refused.
   - Add `Z` or an offset (`2026-12-21T15:00+02:00`) only for a moment that came with one.
   - Due changes are applied every five minutes, so 15:00 can land a few minutes later.
   - Moving a change to a day takes off the time it had.
