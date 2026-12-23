@@ -170,8 +170,11 @@ pub fn usage_text(data: &Value) -> String {
     // Left out by the server for the anchor circle, whose total is the workspace's.
     let circle = data.get("circle").filter(|c| c.is_object());
     let circle_name = circle
-        .and_then(|c| c.get("circleName").or_else(|| c.get("circleId")))
-        .and_then(Value::as_str)
+        .and_then(|c| {
+            c.get("circleName")
+                .and_then(Value::as_str)
+                .or_else(|| c.get("circleId").and_then(Value::as_str))
+        })
         .unwrap_or("");
     if let Some(c) = circle {
         rows.push(usage_row("Circle total", circle_name, c));

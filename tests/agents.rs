@@ -695,6 +695,16 @@ async fn usage_of_a_circle_shows_its_total_and_share() {
 }
 
 #[test]
+fn usage_text_names_a_circle_without_a_name_by_its_id() {
+    let mut data = circle_usage_fixture();
+    data["circle"]["circleName"] = serde_json::Value::Null;
+    let text = agents::usage_text(&data);
+    let total = text.lines().find(|l| l.contains("Circle total")).unwrap();
+    assert!(total.split_whitespace().any(|cell| cell == "c1"), "{text}");
+    assert!(text.contains("\nc1 used 95.5% of the workspace"), "{text}");
+}
+
+#[test]
 fn usage_text_without_a_circle_has_no_circle_row() {
     let text = agents::usage_text(&usage_fixture());
     assert!(!text.contains("Circle total"), "{text}");
@@ -800,26 +810,70 @@ async fn mode_set_checks_flags_before_resolving_the_client() {
         yes: true,
         ..Default::default()
     };
-    let set = |start: Option<&str>, complexity: Option<&str>| agents::AgentsCmd::Mode {
-        cmd: agents::ModeCmd::Set {
-            agent_id: "a1".into(),
-            nest: "n1".into(),
-            mode: None,
-            recheck: None,
-            start: start.map(Into::into),
-            tz: None,
-            complexity: complexity.map(Into::into),
-        },
-    };
-    let err = agents::run(set(None, None), &g).await.unwrap_err();
+    let set =
+        |start: Option<&str>, tz: Option<&str>, complexity: Option<&str>| agents::AgentsCmd::Mode {
+            cmd: agents::ModeCmd::Set {
+                agent_id: "a1".into(),
+                nest: "n1".into(),
+                mode: None,
+                recheck: None,
+                start: start.map(Into::into),
+                tz: tz.map(Into::into),
+                complexity: complexity.map(Into::into),
+            },
+        };
+    let err = agents::run(set(None, None, None), &g).await.unwrap_err();
     assert!(err.to_string().contains("Nothing to set"), "{err}");
-    let err = agents::run(set(Some("2026-10-19T09:00:00"), Some("easy")), &g)
+    for (start, tz) in [
+        (Some("2026-10-19T09:00:00"), None),
+        (None, Some("Europe/Amsterdam")),
+    ] {
+        let err = agents::run(set(start, tz, Some("easy")), &g)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("--mode autonomous"), "{err}");
+    }
+    // Valid flags get as far as the client, which this profile can't provide.
+    let err = agents::run(set(None, None, Some("easy")), &g)
         .await
         .unwrap_err();
-    assert!(err.to_string().contains("--mode autonomous"), "{err}");
-    // Valid flags get as far as the client, which this profile can't provide.
-    let err = agents::run(set(None, Some("easy")), &g).await.unwrap_err();
     assert!(!err.to_string().contains("--mode"), "{err}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mode_set_autonomous_sends_the_whole_schedule() {
+    let server = MockServer::start().await;
+    Mock::given(method("PUT"))
+        .and(path("/api/nests/n1/agents/a1/mode"))
+        .and(body_json(json!({
+            "mode":"autonomous","recheck":"daily","start":"2026-10-19T09:00:00",
+            "tzid":"Europe/Amsterdam","complexity":"medium"
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "status":"success",
+            "data":{"agentUserId":"a1","nestId":"n1","mode":"autonomous",
+                    "recheck":"FREQ=DAILY;INTERVAL=1","start":"2026-10-19T07:00:00.000Z",
+                    "tzid":"Europe/Amsterdam","nextRunAt":"2026-10-20T07:00:00.000Z",
+                    "complexity":"medium"}
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let out = run_cli(
+        &server.uri(),
+        &[
+            &["agents", "mode", "set", "a1", "--nest", "n1"][..],
+            &["--mode", "autonomous", "--recheck", "daily"],
+            &["--start", "2026-10-19T09:00:00", "--tz", "Europe/Amsterdam"],
+            &["--complexity", "medium"],
+        ]
+        .concat(),
+    );
+    assert!(out.status.success(), "{out:?}");
+    let text = String::from_utf8(out.stdout).unwrap();
+    for want in ["mode: autonomous", "FREQ=DAILY", "complexity: medium"] {
+        assert!(text.contains(want), "missing {want}: {text}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
