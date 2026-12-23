@@ -109,8 +109,10 @@ nestr scheduled cancel <changeId> --yes          # drop the snooze: it stays OFF
   due date is a deadline others may rely on. `plan today` says on stderr how many items
   are due or overdue; `nestr due` lists them. Add them to Today only when asked.
 - `plan reorder` and `plan move` only take items that are on Today: a "not on your Today
-  list" or "not found" answer means the item has to go on with `plan add` first. The order
-  is that of your Today list only; the items keep their place in their projects.
+  list" or "not found" answer means one of the items isn't there. Read `plan today` again
+  and tell the person which one: they may have taken it off or snoozed it. Use `plan add`
+  only when they want it there. The order is that of the Today list only; the items keep
+  their place in their projects.
 - **Snooze, don't reschedule.** "Not today", "bring it back Monday" and "remind me next
   week" mean `nestr snooze`. The label the item carries (`now` or `waiting`) comes off
   now and goes back on at the start of that day in your time zone. `--until` takes
