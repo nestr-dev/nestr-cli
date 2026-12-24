@@ -85,17 +85,18 @@ async fn logout(host: &str, credential: &str) -> (String, String) {
     let file = home.path().join(format!(".nestr/profiles/{name}.toml"));
     let left = std::fs::read_to_string(file).unwrap();
     assert!(left.contains("workspace_id"), "{left}");
-    for secret in [
+    // The failure messages leave the values out, as any log should.
+    for value in [
         "old-access",
         "old-refresh",
         "new-access",
         "new-refresh",
         "old-key",
     ] {
-        assert!(!left.contains(secret), "{secret} is still stored: {left}");
+        assert!(!left.contains(value), "a credential is still stored");
         assert!(
-            !stdout.contains(secret) && !stderr.contains(secret),
-            "{secret} was printed: {stdout}{stderr}"
+            !stdout.contains(value) && !stderr.contains(value),
+            "a credential was printed"
         );
     }
     assert_eq!(
