@@ -361,7 +361,7 @@ print this as a `url:` line in `-o text`; don't hand-build links from memory.
 | `search` | find nests across a workspace or subtree | nestr-basics |
 | `nests` | read/create/update/delete/reorder nests + labels, dates, recurrence; `nests files` attachments; `nests activity` (read or follow a nest's activity); `nests series` dataseries points (see nestr-insights) | nestr-basics |
 | `comments` | discuss on a nest | nestr-basics |
-| `inbox`, `plan`, `work`, `activity` | capture, plan the day, open work, recent activity | nestr-basics |
+| `inbox`, `plan`, `work`, `activity` | capture, plan the day (`plan today`/`add`/`remove`/`reorder`/`move`), open work, recent activity | nestr-basics |
 | `waiting`, `due`, `snooze`, `unsnooze`, `scheduled` | your Waiting and Due lists; snooze an item off Today/Waiting until a day (a scheduled change, never a due-date move); `labels personal update --snoozable` | nestr-basics |
 | `notifications`, `labels`, `projects` | stay current, labels, projects | nestr-basics |
 | `dm`, `queues` | direct messages, support queues | nestr-basics |
