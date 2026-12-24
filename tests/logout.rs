@@ -235,7 +235,10 @@ async fn a_profile_file_that_cannot_be_read_is_left_alone_and_reported() {
         assert!(!ok && out.is_empty(), "{out}{err}");
         assert!(err.contains(WARNING), "{err}");
         assert!(err.contains("may still be valid"), "{err}");
-        assert!(err.contains(&file.display().to_string()), "{err}");
+        // Built up from parts, so the separators are the platform's own.
+        let shown = home.path().join(".nestr").join("profiles");
+        let shown = shown.join(format!("{name}.toml")).display().to_string();
+        assert!(err.contains(&shown), "{err}");
         assert!(std::fs::read(&file).unwrap() == before, "the file changed");
     }
 }
