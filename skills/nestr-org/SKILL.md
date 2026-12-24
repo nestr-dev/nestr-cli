@@ -41,6 +41,14 @@ nestr circles tensions <id>              # the circle's open tensions
 nestr circles posts <id>                 # the circle's comments
 ```
 
+These lists, `roles list`, `circles list` and `users roles` hold at most 50 rows a page.
+When there are more, the text footer names the next `--page`, and `-o json` prints a
+`paging` notice on stderr. Read every page before you count roles or circles:
+
+```bash
+nestr roles list --page 2                # roles 51-100
+```
+
 ## Who is in a circle
 
 `nests members` answers "who is in this circle" and "how many people are in this

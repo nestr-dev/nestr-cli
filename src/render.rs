@@ -4,6 +4,7 @@ use serde_json::Value;
 use tabled::builder::Builder;
 
 use crate::config::OutputFormat;
+use crate::paging::Paging;
 use crate::views::{
     AgentModeView, AgentReachView, AgentView, AppView, ChangeView, ChildView, CompactNest,
     ConnectionView, ConnectorTemplateView, ConnectorView, GroupView, InsightView, LinkView,
@@ -107,27 +108,28 @@ pub fn nest_table(nests: &[CompactNest]) -> String {
     format_table(&headers, rows)
 }
 
+/// Say where a printed page sits in its list, from its `meta` (see `paging`).
+pub fn emit_page(data: &Value, meta: Option<&Value>, output: OutputFormat) {
+    let rows = data.as_array().map_or(0, Vec::len);
+    Paging::emit(Paging::from_meta(meta).as_ref(), rows, output);
+}
+
 /// Render a list of Nest-shaped objects: raw JSON, or a compact table + footers.
-pub fn output_nests(
-    data: &Value,
-    meta: Option<&Value>,
-    output: OutputFormat,
-    supports_page: bool,
-) -> Result<()> {
+pub fn output_nests(data: &Value, meta: Option<&Value>, output: OutputFormat) -> Result<()> {
     match output {
         OutputFormat::Json => print_json(data)?,
         OutputFormat::Text => {
             let nests: Vec<CompactNest> = serde_json::from_value(data.clone()).unwrap_or_default();
             if nests.is_empty() {
                 print_no_results("No results.");
-                return Ok(());
+            } else {
+                println!("{}", nest_table(&nests));
             }
-            println!("{}", nest_table(&nests));
-            if let Some(f) = pagination_footer(meta, supports_page) {
-                println!("{f}");
-            }
-            print_hints(data);
         }
+    }
+    emit_page(data, meta, output);
+    if output == OutputFormat::Text {
+        print_hints(data);
     }
     Ok(())
 }
@@ -287,44 +289,6 @@ pub fn output_nest_detail(data: &Value, host: &str, output: OutputFormat) -> Res
     Ok(())
 }
 
-/// Build a `page x/y · N total · --page n for more` footer from a `meta` object.
-/// `supports_page` gates the `--page n for more` hint for commands without a
-/// `--page` flag (the page/total counts still print). (COR-11)
-pub fn pagination_footer(meta: Option<&Value>, supports_page: bool) -> Option<String> {
-    let m = meta?;
-    let page = m.get("page").and_then(Value::as_u64)?;
-    let total_pages = m.get("total_pages").and_then(Value::as_u64).unwrap_or(page);
-    let mut s = format!("page {page}/{total_pages}");
-    if let Some(total) = m.get("total").and_then(Value::as_u64) {
-        s.push_str(&format!(" · {total} total"));
-    }
-    if supports_page && page < total_pages {
-        s.push_str(&format!(" · --page {} for more", page + 1));
-    }
-    Some(s.dimmed().to_string())
-}
-
-/// Footer for skip/limit-paginated lists that return no `meta` (notifications).
-/// Prints when the page is full (rows == limit), pointing at the next `--skip`.
-/// `limit` defaults to the server's 50 when not given. (COR-10)
-pub fn skip_limit_footer(skip: u32, limit: Option<u32>, rows: usize) -> Option<String> {
-    let limit = limit.unwrap_or(50);
-    if rows as u32 == limit && limit > 0 {
-        let next = skip + limit;
-        Some(
-            format!(
-                "showing {}-{} · --skip {next} for more",
-                skip + 1,
-                skip + rows as u32
-            )
-            .dimmed()
-            .to_string(),
-        )
-    } else {
-        None
-    }
-}
-
 /// Best-effort: surface the first `hints[].url` found anywhere in the payload.
 /// Phase 1 does not request hints by default, so this is usually dormant.
 pub fn hint_line(data: &Value) -> Option<String> {
@@ -430,26 +394,19 @@ pub fn role_table(roles: &[RoleView]) -> String {
 }
 
 /// Render a list of roles/circles: raw JSON, or a compact table + footer.
-pub fn output_roles(
-    data: &Value,
-    meta: Option<&Value>,
-    output: OutputFormat,
-    supports_page: bool,
-) -> Result<()> {
+pub fn output_roles(data: &Value, meta: Option<&Value>, output: OutputFormat) -> Result<()> {
     match output {
         OutputFormat::Json => print_json(data)?,
         OutputFormat::Text => {
             let roles: Vec<RoleView> = serde_json::from_value(data.clone()).unwrap_or_default();
             if roles.is_empty() {
                 print_no_results("No results.");
-                return Ok(());
-            }
-            println!("{}", role_table(&roles));
-            if let Some(f) = pagination_footer(meta, supports_page) {
-                println!("{f}");
+            } else {
+                println!("{}", role_table(&roles));
             }
         }
     }
+    emit_page(data, meta, output);
     Ok(())
 }
 
@@ -662,26 +619,19 @@ pub fn tension_table(tensions: &[TensionView]) -> String {
     format_table(&["ID", "TITLE", "STATUS", "LABELS"], rows)
 }
 
-pub fn output_tensions(
-    data: &Value,
-    meta: Option<&Value>,
-    output: OutputFormat,
-    supports_page: bool,
-) -> Result<()> {
+pub fn output_tensions(data: &Value, meta: Option<&Value>, output: OutputFormat) -> Result<()> {
     match output {
         OutputFormat::Json => print_json(data)?,
         OutputFormat::Text => {
             let ts: Vec<TensionView> = serde_json::from_value(data.clone()).unwrap_or_default();
             if ts.is_empty() {
                 print_no_results("No tensions.");
-                return Ok(());
-            }
-            println!("{}", tension_table(&ts));
-            if let Some(f) = pagination_footer(meta, supports_page) {
-                println!("{f}");
+            } else {
+                println!("{}", tension_table(&ts));
             }
         }
     }
+    emit_page(data, meta, output);
     Ok(())
 }
 
@@ -873,26 +823,19 @@ pub fn link_table(links: &[LinkView]) -> String {
     format_table(&["ID", "TITLE", "RELATION", "DIRECTION", "LABELS"], rows)
 }
 
-pub fn output_links(
-    data: &Value,
-    meta: Option<&Value>,
-    output: OutputFormat,
-    supports_page: bool,
-) -> Result<()> {
+pub fn output_links(data: &Value, meta: Option<&Value>, output: OutputFormat) -> Result<()> {
     match output {
         OutputFormat::Json => print_json(data)?,
         OutputFormat::Text => {
             let links: Vec<LinkView> = serde_json::from_value(data.clone()).unwrap_or_default();
             if links.is_empty() {
                 print_no_results("No links.");
-                return Ok(());
-            }
-            println!("{}", link_table(&links));
-            if let Some(f) = pagination_footer(meta, supports_page) {
-                println!("{f}");
+            } else {
+                println!("{}", link_table(&links));
             }
         }
     }
+    emit_page(data, meta, output);
     Ok(())
 }
 
@@ -1313,10 +1256,12 @@ pub fn agent_mode(data: &Value, output: OutputFormat) -> Result<()> {
                 println!("Cleared this nest's own mode; the agent inherits again.");
                 return Ok(());
             }
-            let mode = clean_text(&m.mode.unwrap_or_default());
-            match &m.source {
-                Some(src) => println!("mode: {mode}  ({})", clean_text(src)),
-                None => println!("mode: {mode}"),
+            if let Some(mode) = &m.mode {
+                let mode = clean_text(mode);
+                match &m.source {
+                    Some(src) => println!("mode: {mode}  ({})", clean_text(src)),
+                    None => println!("mode: {mode}"),
+                }
             }
             if let Some(r) = &m.recheck {
                 println!("recheck: {}", clean_text(r));
@@ -1329,6 +1274,12 @@ pub fn agent_mode(data: &Value, output: OutputFormat) -> Result<()> {
             }
             if let Some(n) = &m.next_run_at {
                 println!("next run: {}", clean_text(n));
+            }
+            if let Some(c) = &m.complexity {
+                println!("complexity: {}", clean_text(c));
+            }
+            if m.mode.is_none() {
+                println!("The mode and schedule are unchanged.");
             }
         }
     }
@@ -1882,38 +1833,6 @@ mod tests {
         assert!(out.contains("abc"));
         assert!(out.contains("Do thing"));
         assert!(out.contains("now"));
-    }
-
-    #[test]
-    fn pagination_footer_present_only_when_more_pages() {
-        let meta = json!({"page":1,"total_pages":3,"total":57});
-        let f = pagination_footer(Some(&meta), true).unwrap();
-        assert!(f.contains("page 1/3"));
-        assert!(f.contains("57 total"));
-        assert!(f.contains("--page 2"));
-        let suppressed = pagination_footer(Some(&meta), false).unwrap();
-        assert!(suppressed.contains("page 1/3") && !suppressed.contains("for more"));
-        let last = json!({"page":3,"total_pages":3,"total":57});
-        assert!(!pagination_footer(Some(&last), true)
-            .unwrap()
-            .contains("for more"));
-        assert!(pagination_footer(None, true).is_none());
-    }
-
-    #[test]
-    fn skip_limit_footer_only_when_page_full() {
-        // Full page (rows == limit) → footer pointing at the next skip.
-        let f = skip_limit_footer(0, Some(50), 50).unwrap();
-        assert!(f.contains("showing 1-50") && f.contains("--skip 50"));
-        // With an offset.
-        let f2 = skip_limit_footer(50, Some(50), 50).unwrap();
-        assert!(f2.contains("showing 51-100") && f2.contains("--skip 100"));
-        // Partial page → no footer.
-        assert!(skip_limit_footer(0, Some(50), 30).is_none());
-        // Default limit (50) applied when None; full page → footer.
-        assert!(skip_limit_footer(0, None, 50).is_some());
-        // Zero limit → no footer.
-        assert!(skip_limit_footer(0, Some(0), 0).is_none());
     }
 
     #[test]

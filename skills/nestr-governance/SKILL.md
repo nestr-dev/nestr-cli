@@ -85,7 +85,7 @@ nestr tensions update <circleId> <tensionId> --description "Updated facts"   # e
 When a tension is **awaiting your consent**, you vote:
 
 ```bash
-nestr tensions awaiting-consent                  # what needs your vote
+nestr tensions awaiting-consent                  # what needs your vote (50 a page; --page 2)
 nestr tensions vote <circleId> <tensionId> accept    # consent
 nestr tensions vote <circleId> <tensionId> escalate  # object — one objection blocks consensus
 ```

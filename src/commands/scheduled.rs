@@ -2,7 +2,7 @@
 //!
 //! A snooze is a scheduled change: the label an item carries (`now` for Today,
 //! `waiting` for Waiting) comes off now and goes back on at the start of a chosen
-//! day. A due date is a real deadline: it never puts an item on Today and is never
+//! day or at a chosen time. A due date is a real deadline: it never puts an item on Today and is never
 //! moved to hide one. All of these routes need a user login (OAuth); a workspace
 //! API key is refused.
 
@@ -16,9 +16,8 @@ use crate::config::OutputFormat;
 use crate::render::{self, clean_text, print_json};
 use crate::{safety, views};
 
-/// What `--until` / `--at` take: an ISO day after today in your time zone. The
-/// server decides "after today", because that depends on your profile's time zone.
-const DAY_HELP: &str = "YYYY-MM-DD";
+/// What `--until` / `--at` take, checked by [`parse_when`].
+const WHEN_HELP: &str = "YYYY-MM-DD[THH:mm]";
 
 #[derive(Args)]
 pub struct DueArgs {
@@ -48,10 +47,13 @@ impl DueReason {
 pub struct SnoozeArgs {
     /// The nest to snooze.
     pub nest: String,
-    /// The day it comes back, as YYYY-MM-DD. Must be after today in your time zone.
-    #[arg(long, value_name = DAY_HELP, value_parser = parse_iso_day)]
+    /// When it comes back. A day (YYYY-MM-DD, after today) means the start of that day.
+    /// A time (YYYY-MM-DDTHH:mm) may be later today, and is local time in the time zone
+    /// of your Nestr profile; add Z or an offset (+02:00) for an exact moment. Due
+    /// changes are applied every five minutes, so it can come back a few minutes late.
+    #[arg(long, value_name = WHEN_HELP, value_parser = parse_when)]
     pub until: String,
-    /// The label that comes off now and back on that day: `now` (Today) or `waiting`
+    /// The label that comes off now and back on then: `now` (Today) or `waiting`
     /// (Waiting), or a personal label marked snoozable. Defaults to whichever of
     /// `now`/`waiting` the nest carries.
     #[arg(long)]
@@ -68,6 +70,8 @@ pub struct UnsnoozeArgs {
 pub enum ScheduledCmd {
     /// List your scheduled changes, soonest first (at most 500). Only pending ones
     /// unless --status says otherwise; ask for `failed` when an item did not come back.
+    /// AT is in UTC; SET FOR says whether a time was chosen, or a day (AT is then the
+    /// start of that day in your time zone).
     List {
         /// Only changes on this nest.
         #[arg(long)]
@@ -82,34 +86,39 @@ pub enum ScheduledCmd {
         #[arg(long)]
         before: Option<String>,
     },
-    /// Schedule a label change on a nest for a later day. Without --snooze nothing
-    /// changes until the day. Scheduling the same nest, op and label again moves the
+    /// Schedule a label change on a nest for a later day or time. Without --snooze
+    /// nothing changes until then. Scheduling the same nest, op and label again moves the
     /// existing change. To snooze, `nestr snooze` is shorter.
     Add {
         nest: String,
-        /// What happens on the day: the label goes on (add) or comes off (remove).
+        /// What happens then: the label goes on (add) or comes off (remove).
         #[arg(long, value_enum)]
         op: ChangeOp,
         /// The label as you name it, e.g. now or waiting.
         #[arg(long)]
         label: String,
-        /// The day it applies, as YYYY-MM-DD. Must be after today in your time zone.
-        #[arg(long, value_name = DAY_HELP, value_parser = parse_iso_day)]
+        /// When it applies. A day (YYYY-MM-DD, after today) means the start of that day.
+        /// A time (YYYY-MM-DDTHH:mm) may be later today, and is local time in the time
+        /// zone of your Nestr profile; add Z or an offset (+02:00) for an exact moment.
+        /// Due changes are applied every five minutes, so it can land a few minutes late.
+        #[arg(long, value_name = WHEN_HELP, value_parser = parse_when)]
         at: String,
         /// With --op add only: also take the label off now, so the nest leaves its
-        /// list until the day (a snooze).
+        /// list until then (a snooze).
         #[arg(long)]
         snooze: bool,
     },
-    /// Move a pending change to another day. For a snooze this changes the day the
-    /// item comes back.
+    /// Move a pending change to another day or time. For a snooze this changes when the
+    /// item comes back. Moving to a day takes off the time it had.
     Move {
         change_id: String,
-        /// The new day, as YYYY-MM-DD. Must be after today in your time zone.
-        #[arg(long, value_name = DAY_HELP, value_parser = parse_iso_day)]
+        /// The new day (YYYY-MM-DD, after today) or time (YYYY-MM-DDTHH:mm, local time in
+        /// the time zone of your Nestr profile, or exact with Z or an offset). Due changes
+        /// are applied every five minutes, so it can land a few minutes late.
+        #[arg(long, value_name = WHEN_HELP, value_parser = parse_when)]
         at: String,
     },
-    /// Apply a pending change now instead of on its day. For a snooze this ENDS the
+    /// Apply a pending change now instead of when it was set for. For a snooze this ENDS the
     /// snooze: the label goes back on and the item returns to its list.
     Apply { change_id: String },
     /// Cancel a pending change without applying it. For a snooze the item stays OFF
@@ -154,19 +163,43 @@ impl ChangeStatus {
     }
 }
 
-/// A calendar day as `YYYY-MM-DD`, nothing more. Whether it is after today is the
-/// server's call: it knows your time zone.
-pub fn parse_iso_day(s: &str) -> std::result::Result<String, String> {
-    let b = s.as_bytes();
-    let shaped = b.len() == 10
-        && b[4] == b'-'
-        && b[7] == b'-'
-        && b.iter()
-            .enumerate()
-            .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit());
-    let month: u32 = s.get(5..7).and_then(|m| m.parse().ok()).unwrap_or(0);
-    let day: u32 = s.get(8..10).and_then(|d| d.parse().ok()).unwrap_or(0);
-    let year: u32 = s.get(..4).and_then(|y| y.parse().ok()).unwrap_or(0);
+/// When a change applies: a day (`YYYY-MM-DD`) or a date-time (`YYYY-MM-DDTHH:mm`,
+/// seconds optional, with or without `Z` or an offset). It takes exactly the forms the
+/// server does and returns the text as typed: a time without an offset is local time in
+/// the zone of your Nestr profile, which only the server knows. For the same reason the
+/// server decides whether the moment lies ahead.
+pub fn parse_when(s: &str) -> std::result::Result<String, String> {
+    let valid = s.is_ascii()
+        && match s.split_once('T') {
+            Some((day, time)) => is_real_day(day) && is_clock_time(time),
+            None => is_real_day(s),
+        };
+    if valid {
+        Ok(s.to_string())
+    } else {
+        Err(format!(
+            "'{s}' is not a valid day or time: use YYYY-MM-DD, or YYYY-MM-DDTHH:mm for a time"
+        ))
+    }
+}
+
+/// Exactly `len` digits, as a number.
+fn digits(s: &str, len: usize) -> Option<u32> {
+    (s.len() == len && s.bytes().all(|c| c.is_ascii_digit()))
+        .then(|| s.parse().ok())
+        .flatten()
+}
+
+/// `YYYY-MM-DD`, and a day the calendar has.
+fn is_real_day(s: &str) -> bool {
+    let parts: Vec<&str> = s.split('-').collect();
+    let [year, month, day] = parts[..] else {
+        return false;
+    };
+    let (Some(year), Some(month), Some(day)) = (digits(year, 4), digits(month, 2), digits(day, 2))
+    else {
+        return false;
+    };
     let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
     let days_in_month = match month {
         2 if leap => 29,
@@ -174,11 +207,39 @@ pub fn parse_iso_day(s: &str) -> std::result::Result<String, String> {
         4 | 6 | 9 | 11 => 30,
         _ => 31,
     };
-    if shaped && (1..=12).contains(&month) && (1..=days_in_month).contains(&day) {
-        Ok(s.to_string())
+    (1..=12).contains(&month) && (1..=days_in_month).contains(&day)
+}
+
+/// `HH:mm`, with optional `:ss` and fraction, then optionally `Z` or `±HH:mm`.
+fn is_clock_time(s: &str) -> bool {
+    let clock = if let Some(utc) = s.strip_suffix('Z') {
+        utc
+    } else if let Some((clock, offset)) = s.split_once(['+', '-']) {
+        // The server takes offsets up to 14:59.
+        let ok = offset.split_once(':').is_some_and(|(h, m)| {
+            digits(h, 2).is_some_and(|h| h <= 14) && digits(m, 2).is_some_and(|m| m <= 59)
+        });
+        if !ok {
+            return false;
+        }
+        clock
     } else {
-        Err(format!("'{s}' is not a day: use YYYY-MM-DD"))
-    }
+        s
+    };
+    let parts: Vec<&str> = clock.split(':').collect();
+    let (hour, minute, second) = match parts[..] {
+        [h, m] => (h, m, "00"),
+        [h, m, s] => (h, m, s),
+        _ => return false,
+    };
+    let second = match second.split_once('.') {
+        Some((sec, frac)) if !frac.is_empty() && frac.bytes().all(|c| c.is_ascii_digit()) => sec,
+        Some(_) => return false,
+        None => second,
+    };
+    digits(hour, 2).is_some_and(|h| h <= 23)
+        && digits(minute, 2).is_some_and(|m| m <= 59)
+        && digits(second, 2).is_some_and(|s| s <= 59)
 }
 
 // ---- API calls --------------------------------------------------------------
@@ -234,12 +295,12 @@ pub async fn cancel_change(client: &NestrClient, id: &str) -> crate::error::Resu
 }
 
 /// The body of a scheduled change. `snooze` is only sent when asked for, and only
-/// goes with `addLabel`: a snooze takes the label off now and puts it back on the day.
+/// goes with `addLabel`: a snooze takes the label off now and puts it back on later.
 pub fn change_body(nest: &str, op: ChangeOp, label: &str, at: &str, snooze: bool) -> Result<Value> {
     if snooze && op != ChangeOp::Add {
         bail!(
             "--snooze only works with --op add: a snooze takes the label off now and puts it \
-             back on the day."
+             back on later."
         );
     }
     let mut body = json!({ "nestId": nest, "op": op.api(), "label": label, "at": at });
@@ -268,7 +329,7 @@ pub fn default_snooze_label(nest: &Value, id: &str) -> Result<String> {
         (false, false) => bail!(
             "{id} is not on Today (now) or Waiting (waiting), so there is nothing to snooze it \
              off. If it is already snoozed, `nestr scheduled list --nest {id}` shows the change \
-             and `nestr scheduled move <change-id> --at <day>` moves its day. A project on \
+             and `nestr scheduled move <change-id> --at <day-or-time>` moves it. A project on \
              Waiting through its status, or a sent proposal, cannot be snoozed. For a personal \
              label marked snoozable, pass --label."
         ),
@@ -342,9 +403,31 @@ fn op_word(op: &str) -> &str {
     }
 }
 
+/// What a change was set for. `at` is a UTC instant either way, so this is what tells a
+/// chosen time from a day, whose `at` is the start of that day in the user's zone.
+fn set_for(row: &Value) -> &'static str {
+    if row["hasTime"] == true {
+        "time"
+    } else {
+        "day"
+    }
+}
+
+/// When a change applies, for a message: the day or time as typed. A time also gets the
+/// UTC moment the server made of it, which shows which time zone it was read in.
+fn when_text(typed: &str, change: &Value) -> String {
+    let spoken = typed.replacen('T', " at ", 1);
+    match s(change, "at") {
+        at if change["hasTime"] == true && !at.is_empty() => {
+            format!("{spoken} ({})", clean_text(at))
+        }
+        _ => spoken,
+    }
+}
+
 pub fn changes_table(rows: &[Value]) -> String {
     let show_error = rows.iter().any(|c| !s(c, "error").is_empty());
-    let mut headers = vec!["ID", "NEST", "OP", "LABEL", "AT", "STATUS"];
+    let mut headers = vec!["ID", "NEST", "OP", "LABEL", "AT", "SET FOR", "STATUS"];
     if show_error {
         headers.push("ERROR");
     }
@@ -357,6 +440,7 @@ pub fn changes_table(rows: &[Value]) -> String {
                 op_word(s(c, "op")).to_string(),
                 s(c, "label").to_string(),
                 s(c, "at").to_string(),
+                set_for(c).to_string(),
                 s(c, "status").to_string(),
             ];
             if show_error {
@@ -384,19 +468,30 @@ fn output_changes(data: &Value, output: OutputFormat) -> Result<()> {
 }
 
 pub fn due_table(rows: &[Value]) -> String {
+    let snoozed = |r: &Value| r["reason"] == "snoozed";
+    let show_set_for = rows.iter().any(snoozed);
+    let mut headers = vec!["REASON", "DATE", "ID", "TITLE", "LABEL"];
+    if show_set_for {
+        headers.push("SET FOR");
+    }
     let rows = rows
         .iter()
         .map(|r| {
-            vec![
+            let mut row = vec![
                 s(r, "reason").to_string(),
                 s(r, "date").to_string(),
                 s(r, "_id").to_string(),
                 s(r, "title").to_string(),
                 s(r, "label").to_string(),
-            ]
+            ];
+            if show_set_for {
+                // Only a snooze says whether a time was chosen; a due date does not.
+                row.push(if snoozed(r) { set_for(r) } else { "" }.to_string());
+            }
+            row
         })
         .collect();
-    render::format_table(&["REASON", "DATE", "ID", "TITLE", "LABEL"], rows)
+    render::format_table(&headers, rows)
 }
 
 /// Keep only the rows listed for `reason`; all rows when none is given.
@@ -483,7 +578,7 @@ fn ambiguous_error(nest: &str, rows: &[Value]) -> anyhow::Error {
 pub async fn run_waiting(g: &GlobalArgs) -> Result<()> {
     let (cfg, client) = resolve_client(g).await?;
     let data = fetch_waiting(&client).await?;
-    render::output_nests(&data, None, cfg.output, false)
+    render::output_nests(&data, None, cfg.output)
 }
 
 pub async fn run_due(args: DueArgs, g: &GlobalArgs) -> Result<()> {
@@ -520,7 +615,7 @@ pub async fn run_snooze(args: SnoozeArgs, g: &GlobalArgs) -> Result<()> {
          brings it back early.",
         clean_text(s(&change, "label")),
         clean_text(&args.nest),
-        args.until,
+        when_text(&args.until, &change),
         clean_text(s(&change, "_id")),
     );
     output_change(&change, &message, cfg.output)
@@ -587,9 +682,10 @@ pub async fn run_scheduled(cmd: ScheduledCmd, g: &GlobalArgs) -> Result<()> {
             let body = change_body(&nest, op, &label, &at, snooze)?;
             let change = create_change(&client, &body).await?;
             let label = clean_text(s(&change, "label"));
+            let when = when_text(&at, &change);
             let message = if snooze {
                 format!(
-                    "Snoozed: '{label}' is off nest {} now and comes back on {at}.",
+                    "Snoozed: '{label}' is off nest {} now and comes back on {when}.",
                     clean_text(&nest)
                 )
             } else {
@@ -599,7 +695,7 @@ pub async fn run_scheduled(cmd: ScheduledCmd, g: &GlobalArgs) -> Result<()> {
                     "comes off"
                 };
                 format!(
-                    "Scheduled for {at}: '{label}' {verb} nest {}.",
+                    "Scheduled for {when}: '{label}' {verb} nest {}.",
                     clean_text(&nest)
                 )
             };
@@ -609,7 +705,11 @@ pub async fn run_scheduled(cmd: ScheduledCmd, g: &GlobalArgs) -> Result<()> {
         ScheduledCmd::Move { change_id, at } => {
             safety::enforce_read_only(g.read_only, "scheduled move")?;
             let change = move_change(&client, &change_id, &at).await?;
-            let message = format!("Moved to {at}. Change {}.", clean_text(&change_id));
+            let message = format!(
+                "Moved to {}. Change {}.",
+                when_text(&at, &change),
+                clean_text(&change_id)
+            );
             output_change(&change, &message, cfg.output)?;
         }
         ScheduledCmd::Apply { change_id } => {

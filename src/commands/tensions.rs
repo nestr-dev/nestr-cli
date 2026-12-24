@@ -3,7 +3,7 @@ use clap::Subcommand;
 use serde_json::{Map, Value};
 
 use crate::api_client::{unwrap_data, NestrClient};
-use crate::commands::{resolve_client, GlobalArgs};
+use crate::commands::{resolve_client, stable_order, GlobalArgs};
 use crate::config::{OutputFormat, ResolvedConfig};
 use crate::{render, safety, validation};
 
@@ -413,7 +413,7 @@ pub async fn run(cmd: TensionsCmd, g: &GlobalArgs) -> Result<()> {
                 params.push(("page", p));
             }
             let (data, meta) = fetch_mine(&client, &params).await?;
-            render::output_tensions(&data, meta.as_ref(), cfg.output, true)?;
+            render::output_tensions(&data, meta.as_ref(), cfg.output)?;
         }
         TensionsCmd::AwaitingConsent { context, page } => {
             let page = page.map(|n| n.to_string());
@@ -425,7 +425,7 @@ pub async fn run(cmd: TensionsCmd, g: &GlobalArgs) -> Result<()> {
                 params.push(("page", p));
             }
             let (data, meta) = fetch_awaiting(&client, &params).await?;
-            render::output_tensions(&data, meta.as_ref(), cfg.output, true)?;
+            render::output_tensions(&data, meta.as_ref(), cfg.output)?;
         }
         TensionsCmd::List {
             nest_id,
@@ -445,8 +445,9 @@ pub async fn run(cmd: TensionsCmd, g: &GlobalArgs) -> Result<()> {
             if let Some(p) = &page {
                 params.push(("page", p));
             }
+            stable_order(&mut params, search.as_deref());
             let (data, meta) = fetch_list(&client, &nest_id, &params).await?;
-            render::output_tensions(&data, meta.as_ref(), cfg.output, true)?;
+            render::output_tensions(&data, meta.as_ref(), cfg.output)?;
         }
         TensionsCmd::Get {
             nest_id,

@@ -7,6 +7,9 @@
 //! pulls them out of every response (`NestrClient::request`) and prints them to
 //! stderr, so stdout keeps carrying only the unwrapped data in both output modes:
 //!
+//! `paging` is the CLI's own notice, in the same form: a list that goes on after the
+//! page just printed says so (see `paging`). Under `-o json` only; text has a footer.
+//!
 //! - text: one line per notice, `warning: …` / `note: …` / `hint: …`.
 //! - json: one compact JSON object per response holding just those keys, verbatim.
 

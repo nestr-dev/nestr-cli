@@ -434,6 +434,10 @@ pub struct AgentModeView {
     pub tzid: Option<String>,
     #[serde(default, rename = "nextRunAt")]
     pub next_run_at: Option<String>,
+    /// The ceiling on the agent's model: auto, easy, medium or hard. A set that
+    /// changed only this comes back without a mode or schedule.
+    #[serde(default)]
+    pub complexity: Option<String>,
     /// own, inherited or default. Absent on a set.
     #[serde(default)]
     pub source: Option<String>,

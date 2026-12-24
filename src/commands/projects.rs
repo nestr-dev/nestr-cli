@@ -3,7 +3,7 @@ use clap::Subcommand;
 use serde_json::Value;
 
 use crate::api_client::{unwrap_data, NestrClient};
-use crate::commands::{resolve_client, GlobalArgs};
+use crate::commands::{resolve_client, stable_order, GlobalArgs};
 use crate::render;
 
 #[derive(Subcommand)]
@@ -51,8 +51,9 @@ pub async fn run(cmd: ProjectsCmd, g: &GlobalArgs) -> Result<()> {
             if clean_text {
                 params.push(("cleanText", "true"));
             }
+            stable_order(&mut params, None);
             let (data, meta) = fetch_list(&client, cfg.require_workspace()?, &params).await?;
-            render::output_nests(&data, meta.as_ref(), cfg.output, true)?;
+            render::output_nests(&data, meta.as_ref(), cfg.output)?;
         }
     }
     Ok(())

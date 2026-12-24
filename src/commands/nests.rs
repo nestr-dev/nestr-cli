@@ -3,7 +3,7 @@ use clap::Subcommand;
 use serde_json::Value;
 
 use crate::api_client::{unwrap_data, NestrClient};
-use crate::commands::{resolve_client, GlobalArgs};
+use crate::commands::{resolve_client, stable_order, GlobalArgs};
 use crate::{render, safety, validation};
 
 #[derive(Subcommand)]
@@ -695,7 +695,7 @@ pub async fn run(cmd: NestsCmd, g: &GlobalArgs) -> Result<()> {
             params.extend(hint_params.iter().map(|(k, v)| (*k, v.as_str())));
             let data = fetch_get(&client, &ids, &params).await?;
             if data.is_array() {
-                render::output_nests(&data, None, cfg.output, false)?;
+                render::output_nests(&data, None, cfg.output)?;
             } else {
                 render::output_nest_detail(&data, &cfg.host, cfg.output)?;
                 if cfg.output == crate::config::OutputFormat::Text {
@@ -739,8 +739,9 @@ pub async fn run(cmd: NestsCmd, g: &GlobalArgs) -> Result<()> {
                 params.push(("sort", s));
             }
             params.extend(hint_params.iter().map(|(k, v)| (*k, v.as_str())));
+            stable_order(&mut params, search.as_deref());
             let (data, meta) = fetch_children(&client, &id, &params).await?;
-            render::output_nests(&data, meta.as_ref(), cfg.output, true)?;
+            render::output_nests(&data, meta.as_ref(), cfg.output)?;
         }
         NestsCmd::Create {
             title,
@@ -850,7 +851,7 @@ pub async fn run(cmd: NestsCmd, g: &GlobalArgs) -> Result<()> {
         NestsCmd::BulkReorder { ids } => {
             safety::enforce_read_only(g.read_only, "bulk-reorder")?;
             let data = bulk_reorder(&client, cfg.require_workspace()?, &ids).await?;
-            render::output_nests(&data, None, cfg.output, false)?;
+            render::output_nests(&data, None, cfg.output)?;
         }
         NestsCmd::Activity(args) => {
             crate::commands::activity::run_nest(args, &cfg, &client).await?
