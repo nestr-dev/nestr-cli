@@ -3,7 +3,8 @@ use clap::Subcommand;
 use serde_json::{json, Value};
 
 use crate::api_client::{unwrap_data, NestrClient};
-use crate::commands::{resolve_client, GlobalArgs, ReadFilter};
+use crate::commands::{as_params, resolve_client, stable_order, GlobalArgs, PageArgs, ReadFilter};
+use crate::paging::Paging;
 use crate::render::print_json;
 use crate::views::PostView;
 use crate::{render, safety};
@@ -18,6 +19,12 @@ pub enum CommentsCmd {
         depth: Option<String>,
         #[command(flatten)]
         filter: ReadFilter,
+        #[command(flatten)]
+        page: PageArgs,
+        /// Sort order: `createdAt` (oldest first, the default) or `-createdAt` (newest
+        /// first). With --unread the default is newest first.
+        #[arg(long, allow_hyphen_values = true)]
+        sort: Option<String>,
     },
     /// Add a comment to a nest.
     Add {
@@ -109,23 +116,23 @@ fn render_posts(data: &Value, output: crate::config::OutputFormat) -> Result<()>
             let posts: Vec<PostView> = serde_json::from_value(data.clone()).unwrap_or_default();
             if posts.is_empty() {
                 render::print_no_results("No comments.");
-                return Ok(());
+            } else {
+                let rows: Vec<Vec<String>> = posts
+                    .iter()
+                    .map(|p| {
+                        vec![
+                            p.id.clone(),
+                            p.created_by.clone().unwrap_or_default(),
+                            p.text(),
+                            p.created_at.clone().unwrap_or_default(),
+                        ]
+                    })
+                    .collect();
+                println!(
+                    "{}",
+                    render::format_table(&["ID", "BY", "BODY", "AT"], rows)
+                );
             }
-            let rows: Vec<Vec<String>> = posts
-                .iter()
-                .map(|p| {
-                    vec![
-                        p.id.clone(),
-                        p.created_by.clone().unwrap_or_default(),
-                        p.text(),
-                        p.created_at.clone().unwrap_or_default(),
-                    ]
-                })
-                .collect();
-            println!(
-                "{}",
-                render::format_table(&["ID", "BY", "BODY", "AT"], rows)
-            );
         }
     }
     Ok(())
@@ -151,16 +158,26 @@ pub async fn run(cmd: CommentsCmd, g: &GlobalArgs) -> Result<()> {
             nest_id,
             depth,
             filter,
+            page,
+            sort,
         } => {
-            let mut params: Vec<(&str, &str)> = Vec::new();
+            let paging = page.params();
+            let mut params: Vec<(&str, &str)> = as_params(&paging).collect();
             if let Some(d) = &depth {
                 params.push(("depth", d));
             }
             if let Some(u) = filter.param() {
                 params.push(("unread", u));
             }
-            let (data, _) = fetch_list(&client, &nest_id, &params).await?;
+            if let Some(s) = &sort {
+                params.push(("sort", s));
+            }
+            stable_order(&mut params, None);
+            let (data, meta) = fetch_list(&client, &nest_id, &params).await?;
             render_posts(&data, cfg.output)?;
+            let rows = data.as_array().map_or(0, Vec::len);
+            let paging = Paging::for_posts(meta.as_ref(), rows, &filter, sort.as_deref());
+            Paging::emit(paging.as_ref(), rows, cfg.output);
         }
         CommentsCmd::Add {
             nest_id,

@@ -94,6 +94,8 @@ nestr work                    # open projects + todos
 
 API warnings (an ignored write key, a dropped search operator, a default the server applied) print to **stderr**, as `warning:` lines in text mode and as one JSON object per response in `-o json` mode, so stdout stays pipeable.
 
+Lists come a page at a time, 50 rows at most on most commands. When there is more, the text footer names the next `--page`; with `-o json`, stdout is still just the rows and stderr gets `{"paging":{…,"next":"--page 2"}}`. Run the same command again with that flag, replacing an earlier `--page`, until a successful run prints no `paging` notice. A few commands page differently or are capped without a notice; [the reference](skills/shared/reference.md) lists them.
+
 Env overrides (precedence: flags > env > profile > defaults): `NESTR_PROFILE`, `NESTR_API_KEY`, `NESTR_HOST`. Credentials live in the OS keyring, or a `0600` file on platforms without one (e.g. Linux musl builds).
 
 Besides your request, every API call carries three identifying headers: `User-Agent: nestr-cli/<version>`, `X-Client-Consumer: nestr-cli`, and, when a coding agent runs the CLI, `X-Client-Agent` with a fixed name for it (`claude-code`, `codex`, `cursor`, or `agent` when `NESTR_AGENT_MODE` is set). None of them carries anything about you.

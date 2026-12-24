@@ -17,6 +17,7 @@ Full setup, global flags, and the command map:
 ```bash
 nestr search "quarterly review"          # search the active workspace
 nestr search "bug" --in <nestId>         # search within a nest subtree
+nestr search "bug" --in <nestId> --page 2   # the next 50 of those results
 nestr search "label:project completed:false" --strict   # fail on a mistyped filter
 nestr nests get <id>                     # read one nest (or several: id1,id2)
 nestr nests get <id> --hints             # plus its health signals (or --hints=summary)
@@ -228,6 +229,8 @@ nestr comments add <nestId> "## Status
 - API **done**, deploying Friday
 - blocked on auth review — see [the PR](https://example.com/pr/1)"            # markdown renders
 nestr comments list <nestId>                                                  # read the thread
+nestr comments list <nestId> --sort -createdAt                                # newest first
+nestr comments list <nestId> --sort -createdAt --page 2                       # the next 50, in the same order
 nestr comments list <nestId> --unread                                         # only what you have not read
 ```
 
@@ -261,7 +264,7 @@ nestr dm list                            # open threads, most recently posted fi
 nestr dm list --with <user> --include-closed   # one person's threads, closed ones too
 nestr dm start <user> --title "Budget"   # new thread (user id, username or email)
 nestr dm show <threadId> --unread        # the thread plus the posts you have not read
-nestr dm posts <threadId>                # every post, oldest first
+nestr dm posts <threadId>                # its posts, 50 a page (--page 2 for the next)
 nestr dm post <threadId> "On it, back by Friday"
 nestr dm mark-read <postId>              # read up to this post (works for any post)
 nestr dm close <threadId>                # done: drops out of `dm list`, still readable
@@ -283,7 +286,7 @@ nestr queues list                        # queues you monitor or have a thread i
 nestr queues threads support             # threads in the `support` queue
 nestr queues threads support --read      # only the ones you have already read
 nestr work                               # your open projects + todos
-nestr projects list                      # every project in the workspace
+nestr projects list                      # the workspace's projects, 50 a page (--page 2)
 nestr activity                           # what you've done lately, across workspaces
 nestr activity --user <userId>           # a colleague's (or an agent's) activity
 ```
@@ -305,6 +308,7 @@ visible in `ps`).
 nestr nests activity <id>                          # table, newest first
 nestr nests activity <id> --limit 1 -o json        # the newest entry, as a one-element JSON array
 nestr nests activity <id> --depth 0                # the nest itself only (N levels, or all)
+nestr nests activity <id> --before <cursor>        # older entries: the cursor the last page printed
 nestr nests activity <id> --since <entryId> -o json   # only what is newer than that entry
 nestr nests activity <id> --follow --interval 60   # poll; one JSON line per new entry
 ```

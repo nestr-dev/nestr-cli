@@ -10,6 +10,7 @@ use crate::api_client::{unwrap_data, NestrClient};
 use crate::commands::{resolve_client, GlobalArgs};
 use crate::config::{OutputFormat, ResolvedConfig};
 use crate::error::NestrError;
+use crate::paging::Paging;
 use crate::render::{self, print_json};
 
 #[derive(Args)]
@@ -157,6 +158,10 @@ pub struct NestActivityArgs {
     /// --depth, or beyond 20 pages), nothing is printed and the exit code is 4.
     #[arg(long, value_name = "ENTRY_ID")]
     pub since: Option<String>,
+    /// Only the entries older than this cursor: the one printed when a page has more
+    /// after it.
+    #[arg(long, value_name = "CURSOR", conflicts_with_all = ["since", "follow"])]
+    pub before: Option<String>,
     /// Keep polling, and print each new entry to stdout as one JSON line, oldest
     /// first. Starts after --since when given, otherwise after the newest entry at
     /// start (which is not printed). A failed poll is reported on stderr and retried
@@ -485,20 +490,26 @@ pub async fn run_nest(
         )
         .await;
     }
-    let entries = match &args.since {
+    let (entries, next) = match &args.since {
         Some(since) => {
             let s = fetch_nest_since(client, &args.id, &q, since, SINCE_PAGE_CAP).await?;
             if !s.reached {
                 return Err(s.miss(since).into());
             }
-            s.entries
+            (s.entries, None)
         }
-        None => fetch_nest_page(client, &args.id, &q, None).await?.entries,
+        None => {
+            let page = fetch_nest_page(client, &args.id, &q, args.before.as_deref()).await?;
+            (page.entries, page.next)
+        }
     };
-    if cfg.output == OutputFormat::Json {
-        return print_json(&Value::Array(entries));
+    let rows = entries.len();
+    match cfg.output {
+        OutputFormat::Json => print_json(&Value::Array(entries))?,
+        OutputFormat::Text => print_entries(&entries),
     }
-    print_entries(&entries);
+    let paging = Paging::cursor("--before", next.as_deref());
+    Paging::emit(paging.as_ref(), rows, cfg.output);
     Ok(())
 }
 
