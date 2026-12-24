@@ -137,7 +137,7 @@ pub async fn run(cmd: PlanCmd, g: &GlobalArgs) -> Result<()> {
         PlanCmd::Reorder { ids } => {
             safety::enforce_read_only(g.read_only, "plan reorder")?;
             let data = reorder(&client, &ids).await?;
-            render::output_nests(&data, None, cfg.output, false)?;
+            render::output_nests(&data, None, cfg.output)?;
         }
         PlanCmd::Move {
             id,
