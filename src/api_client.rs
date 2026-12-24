@@ -100,17 +100,20 @@ fn session_rejected(oauth: bool, detail: &str) -> NestrError {
 }
 
 /// Reject path traversal, query/fragment injection, and out-of-alphabet segments
-/// in an API request path. Every request flows through `request_text`, and IDs are
-/// interpolated into `path` by callers, so this single chokepoint stops a crafted
+/// in an API request path, and empty segments: an id left empty (an unset shell
+/// variable, say) would shorten the path to the parent's route. Every request flows
+/// through `request_text`, and IDs are interpolated into `path` by callers, so this single chokepoint stops a crafted
 /// ID (e.g. one copied by an agent from attacker-authored API content) from
 /// retargeting the request to a different route, injecting a query, or escaping
 /// via `..`. Allowed per segment: ASCII alphanumerics plus `_`, `-`, and `,`
 /// (comma for the multi-id `/nests/{ids}` route). Query params are added separately
 /// via reqwest `.query()`, never here. (SEC-2, SEC-16)
 fn validate_path(path: &str) -> Result<()> {
-    for seg in path.split('/') {
+    for seg in path.strip_prefix('/').unwrap_or(path).split('/') {
         if seg.is_empty() {
-            continue;
+            return Err(NestrError::Validation(format!(
+                "empty id in request path '{path}'"
+            )));
         }
         if seg == "." || seg == ".." {
             return Err(NestrError::Validation(format!(
@@ -193,7 +196,7 @@ impl NestrClient {
         // Ring provider: no post-quantum key exchange, and since rustls 0.23.48 it offers P-384 before X25519; moving to aws-lc-rs is a later option.
         #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
-        let inner = Client::builder()
+        let inner = crate::validation::client_builder_for(&api_base)
             .default_headers(headers)
             .user_agent(concat!("nestr-cli/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(Duration::from_secs(10))
@@ -580,5 +583,12 @@ mod tests {
         assert!(validate_path("/nests/abc#frag").is_err());
         assert!(validate_path("/nests/a b").is_err()); // space
         assert!(validate_path("/nests/.").is_err());
+    }
+
+    #[test]
+    fn validate_path_rejects_an_empty_id() {
+        assert!(validate_path("/nests/").is_err());
+        assert!(validate_path("/nests/n1/files/").is_err());
+        assert!(validate_path("/nests//files/f1").is_err());
     }
 }

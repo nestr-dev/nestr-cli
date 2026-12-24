@@ -55,10 +55,15 @@ pub enum NestrError {
 }
 
 /// Pull a human-readable detail out of a Nestr error body. Nestr is inconsistent:
-/// most 4xx carry `{description}`, insights carry `{status, message}`.
+/// most 4xx carry `{description}`, insights carry `{status, message}`. The detail ends
+/// up on the terminal, so control sequences are removed here.
 pub fn extract_error_detail(body: &str) -> Option<String> {
     let v: Value = serde_json::from_str(body).ok()?;
-    let non_empty = |val: &Value| val.as_str().filter(|s| !s.is_empty()).map(String::from);
+    let non_empty = |val: &Value| {
+        val.as_str()
+            .filter(|s| !s.is_empty())
+            .map(crate::render::sanitize)
+    };
     // Keep a machine code (`"error": "not-member"`) next to its message.
     if let (Some(m), Some(c)) = (non_empty(&v["message"]), non_empty(&v["error"])) {
         if !c.contains(' ') && c != m {
@@ -152,6 +157,12 @@ mod tests {
             extract_error_detail(body),
             Some("Nest not found".to_string())
         );
+    }
+
+    #[test]
+    fn strips_control_sequences_from_the_detail() {
+        let body = r#"{"error":"bad\u001b[2J","message":"No\u001b]0;x\u0007pe\u009b31m"}"#;
+        assert_eq!(extract_error_detail(body), Some("Nope [bad]".to_string()));
     }
 
     #[test]

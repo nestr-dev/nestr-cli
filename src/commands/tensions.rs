@@ -975,6 +975,7 @@ async fn run_children(
             child_id,
         } => {
             safety::enforce_read_only(g.read_only, "tensions parts children delete")?;
+            safety::confirm_destructive(&format!("Delete proposal item '{child_id}'?"), g.yes)?;
             let data = delete_child(client, &nest_id, &tension_id, &part_id, &child_id).await?;
             let msg = data
                 .get("message")

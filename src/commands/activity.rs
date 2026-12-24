@@ -601,7 +601,11 @@ async fn follow(
 fn write_lines(entries: &[Value]) -> std::io::Result<()> {
     let mut out = std::io::stdout().lock();
     for e in entries {
-        writeln!(out, "{}", serde_json::to_string(e)?)?;
+        writeln!(
+            out,
+            "{}",
+            render::escape_json_controls(serde_json::to_string(e)?)
+        )?;
     }
     out.flush()
 }
