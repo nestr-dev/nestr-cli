@@ -80,8 +80,11 @@ nestr inbox create "Follow up with supplier"
 nestr plan today              # what's on today's plan
 nestr plan reorder <id> <id>  # put these at the top of it, in this order
 nestr due                     # what's overdue, due or snoozed
+nestr snooze <id> --until 2027-01-04T09:00   # off today's plan, back then (or just a day)
 nestr work                    # open projects + todos
 ```
+
+A snooze ends at the start of a day or at a time in your Nestr profile's time zone. Due changes are applied every five minutes, so an item can come back a few minutes late.
 
 ## Global flags
 
@@ -108,7 +111,7 @@ Besides your request, every API call carries three identifying headers: `User-Ag
 | `auth`, `profiles`, `me` | authenticate, switch profiles, show identity |
 | `search`, `nests`, `comments` | find and read/edit nests and their files; discuss |
 | `inbox`, `plan`, `work`, `activity` | capture, plan the day, open work, recent activity |
-| `waiting`, `due`, `snooze`, `unsnooze`, `scheduled` | your Waiting and Due lists, snoozing, scheduled label changes |
+| `waiting`, `due`, `snooze`, `unsnooze`, `scheduled` | your Waiting and Due lists, snoozing until a day or time, scheduled label changes |
 | `notifications`, `labels`, `projects` | stay current, manage labels and read a people label's audit trail, list projects |
 | `dm`, `queues` | direct messages, support queues |
 | `tensions` | governance: propose → consent → enact |

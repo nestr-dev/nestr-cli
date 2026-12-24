@@ -11,7 +11,7 @@ use crate::{render, safety};
 pub enum PlanCmd {
     /// Show today's plan (nests labelled `now`). It is what you chose for today: a due
     /// date never puts an item here (`nestr due` lists those). To take an item off
-    /// until a later day, `nestr snooze` it rather than removing it.
+    /// until a later day or time, `nestr snooze` it rather than removing it.
     Today,
     /// Add nests to today's plan.
     Add {

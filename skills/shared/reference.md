@@ -190,7 +190,8 @@ matching graph links in step; `links add` refuses to write them directly.
 
 Other labels (e.g. `urgent`, `now`) are free-form, not prime — discover them with
 `nestr labels list`. `now` is the label `plan add`/`plan remove` toggle, and `waiting`
-puts an item on your Waiting list. `nestr snooze` takes either off until a day.
+puts an item on your Waiting list. `nestr snooze` takes either off until a day or
+a time.
 
 ## App fields (--field)
 
@@ -362,7 +363,7 @@ print this as a `url:` line in `-o text`; don't hand-build links from memory.
 | `nests` | read/create/update/delete/reorder nests + labels, dates, recurrence; `nests files` attachments; `nests activity` (read or follow a nest's activity); `nests series` dataseries points (see nestr-insights) | nestr-basics |
 | `comments` | discuss on a nest | nestr-basics |
 | `inbox`, `plan`, `work`, `activity` | capture, plan the day (`plan today`/`add`/`remove`/`reorder`/`move`), open work, recent activity | nestr-basics |
-| `waiting`, `due`, `snooze`, `unsnooze`, `scheduled` | your Waiting and Due lists; snooze an item off Today/Waiting until a day (a scheduled change, never a due-date move); `labels personal update --snoozable` | nestr-basics |
+| `waiting`, `due`, `snooze`, `unsnooze`, `scheduled` | your Waiting and Due lists; snooze an item off Today/Waiting until a day or time (a scheduled change, never a due-date move); `labels personal update --snoozable` | nestr-basics |
 | `notifications`, `labels`, `projects` | stay current, labels, projects | nestr-basics |
 | `dm`, `queues` | direct messages, support queues | nestr-basics |
 | `tensions` | governance: propose → consent → enact | nestr-governance |
