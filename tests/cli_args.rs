@@ -25,14 +25,9 @@ fn groups_set_requires_at_least_one_name() {
 }
 
 #[test]
-fn search_page_conflicts_with_in() {
-    let out = run(&["search", "q", "--in", "n9", "--page", "2"]);
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(!out.status.success());
-    assert!(
-        stderr.contains("cannot be used with") || stderr.contains("conflicts"),
-        "expected a clap conflict error, got: {stderr}"
-    );
+fn nests_activity_before_conflicts_with_since_and_follow() {
+    assert_usage_error(&["nests", "activity", "n1", "--before", "c", "--since", "e"]);
+    assert_usage_error(&["nests", "activity", "n1", "--before", "c", "--follow"]);
 }
 
 #[test]

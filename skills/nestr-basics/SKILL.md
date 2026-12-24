@@ -17,6 +17,7 @@ Full setup, global flags, and the command map:
 ```bash
 nestr search "quarterly review"          # search the active workspace
 nestr search "bug" --in <nestId>         # search within a nest subtree
+nestr search "bug" --in <nestId> --page 2   # the next 50 of those results
 nestr search "label:project completed:false" --strict   # fail on a mistyped filter
 nestr nests get <id>                     # read one nest (or several: id1,id2)
 nestr nests get <id> --hints             # plus its health signals (or --hints=summary)
@@ -78,6 +79,8 @@ nestr inbox list                         # see open inbox items
 nestr inbox move <id> before <otherId>   # move one inbox item (before | after)
 nestr plan add <id>                      # put a nest on today's plan
 nestr plan today                         # see today's plan
+nestr plan reorder <id> <id>             # these go to the top in this order, the rest stay as they are
+nestr plan move <id> before <otherId>    # move one item on today's plan (before | after)
 ```
 
 ### Today, Waiting, Due and snoozing
@@ -87,7 +90,7 @@ You have three personal lists. They span all your workspaces and need an OAuth l
 
 | List | What is on it | Read it | Change it |
 |---|---|---|---|
-| **Today** | what you chose to do today: your `now` label | `nestr plan today` | `nestr plan add` / `plan remove` |
+| **Today** | what you chose to do today: your `now` label | `nestr plan today` | `nestr plan add` / `plan remove`, `plan reorder` / `plan move` |
 | **Waiting** | what you wait on others for: your `waiting` label, your open projects with status Waiting, your sent proposals | `nestr waiting` | `nestr nests label add <id> waiting` |
 | **Due** | overdue, due and snoozed items, soonest first | `nestr due` | follows due dates and snoozes |
 
@@ -107,6 +110,11 @@ nestr scheduled cancel <changeId> --yes          # drop the snooze: it stays OFF
 - **A due date never puts an item on Today**, and you never move one to hide an item. A
   due date is a deadline others may rely on. `plan today` says on stderr how many items
   are due or overdue; `nestr due` lists them. Add them to Today only when asked.
+- `plan reorder` and `plan move` only take items that are on Today: a "not on your Today
+  list" or "not found" answer means one of the items isn't there. Read `plan today` again
+  and tell the person which one: they may have taken it off or snoozed it. Use `plan add`
+  only when they want it there. The order is that of the Today list only; the items keep
+  their place in their projects.
 - **Snooze, don't reschedule.** "Not today", "this afternoon", "bring it back Monday" and
   "remind me next week" mean `nestr snooze`. The label the item carries (`now` or
   `waiting`) comes off now and goes back on at the day or time in `--until`. Without
@@ -242,6 +250,8 @@ nestr comments add <nestId> "## Status
 - API **done**, deploying Friday
 - blocked on auth review — see [the PR](https://example.com/pr/1)"            # markdown renders
 nestr comments list <nestId>                                                  # read the thread
+nestr comments list <nestId> --sort -createdAt                                # newest first
+nestr comments list <nestId> --sort -createdAt --page 2                       # the next 50, in the same order
 nestr comments list <nestId> --unread                                         # only what you have not read
 ```
 
@@ -275,7 +285,7 @@ nestr dm list                            # open threads, most recently posted fi
 nestr dm list --with <user> --include-closed   # one person's threads, closed ones too
 nestr dm start <user> --title "Budget"   # new thread (user id, username or email)
 nestr dm show <threadId> --unread        # the thread plus the posts you have not read
-nestr dm posts <threadId>                # every post, oldest first
+nestr dm posts <threadId>                # its posts, 50 a page (--page 2 for the next)
 nestr dm post <threadId> "On it, back by Friday"
 nestr dm mark-read <postId>              # read up to this post (works for any post)
 nestr dm close <threadId>                # done: drops out of `dm list`, still readable
@@ -297,7 +307,7 @@ nestr queues list                        # queues you monitor or have a thread i
 nestr queues threads support             # threads in the `support` queue
 nestr queues threads support --read      # only the ones you have already read
 nestr work                               # your open projects + todos
-nestr projects list                      # every project in the workspace
+nestr projects list                      # the workspace's projects, 50 a page (--page 2)
 nestr activity                           # what you've done lately, across workspaces
 nestr activity --user <userId>           # a colleague's (or an agent's) activity
 ```
@@ -319,6 +329,7 @@ visible in `ps`).
 nestr nests activity <id>                          # table, newest first
 nestr nests activity <id> --limit 1 -o json        # the newest entry, as a one-element JSON array
 nestr nests activity <id> --depth 0                # the nest itself only (N levels, or all)
+nestr nests activity <id> --before <cursor>        # older entries: the cursor the last page printed
 nestr nests activity <id> --since <entryId> -o json   # only what is newer than that entry
 nestr nests activity <id> --follow --interval 60   # poll; one JSON line per new entry
 ```

@@ -56,8 +56,22 @@ fn read_only_key_error(body: &str) -> Option<NestrError> {
 /// about the caller's own account (`users/me/...`) when the token's grant doesn't
 /// name the user, e.g. a grant for a workspace only. The token is fine; a refresh
 /// keeps the same grant, so say what the grant lacks instead.
+/// A credential that names no user at all, such as a workspace API key, is refused
+/// earlier with its own message ("... on a single user scoped api key"). The way out
+/// differs: `auth login` refuses an API-key profile, and a key passed by flag or
+/// environment wins over a login.
 /// `body` is matched too: `msg` may be a shortened excerpt of a plain-text body.
 fn user_scope_error(msg: &str, body: &str) -> Option<NestrError> {
+    const NO_USER: &str = "single user scoped api key";
+    if msg.contains(NO_USER) || body.contains(NO_USER) {
+        return Some(NestrError::Permission(format!(
+            "{msg}. This command needs your own user account. With a workspace API key: add \
+             a browser-login profile with `nestr profiles add`, use it with `--profile \
+             <name>`, and drop --api-key / NESTR_API_KEY, which override it. With a login \
+             that covers only a workspace: run `nestr auth login <profile>` and grant access \
+             to your own user account."
+        )));
+    }
     const PHRASE: &str = "single user scoped access";
     (msg.contains(PHRASE) || body.contains(PHRASE)).then(|| {
         NestrError::Permission(format!(
@@ -201,6 +215,15 @@ impl NestrClient {
     pub fn print_notices(mut self, output: OutputFormat) -> Self {
         self.print_notices = Some(output);
         self
+    }
+
+    /// A copy that collects notices without printing them, for a request the CLI makes
+    /// for itself.
+    pub fn quiet(&self) -> Self {
+        Self {
+            print_notices: None,
+            ..self.clone()
+        }
     }
 
     /// The notices collected so far, one map per response that carried any.

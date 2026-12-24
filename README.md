@@ -78,6 +78,7 @@ nestr search "spec"           # find nests across the workspace
 nestr nests get <id>          # read a nest (add -o json to pipe to jq)
 nestr inbox create "Follow up with supplier"
 nestr plan today              # what's on today's plan
+nestr plan reorder <id> <id>  # put these at the top of it, in this order
 nestr due                     # what's overdue, due or snoozed
 nestr snooze <id> --until 2027-01-04T09:00   # off today's plan, back then (or just a day)
 nestr work                    # open projects + todos
@@ -96,6 +97,8 @@ A snooze ends at the start of a day or at a time in your Nestr profile's time zo
 | `--read-only` | hard-block every write (also `NESTR_READ_ONLY=1`) |
 
 API warnings (an ignored write key, a dropped search operator, a default the server applied) print to **stderr**, as `warning:` lines in text mode and as one JSON object per response in `-o json` mode, so stdout stays pipeable.
+
+Lists come a page at a time, 50 rows at most on most commands. When there is more, the text footer names the next `--page`; with `-o json`, stdout is still just the rows and stderr gets `{"paging":{…,"next":"--page 2"}}`. Run the same command again with that flag, replacing an earlier `--page`, until a successful run prints no `paging` notice. A few commands page differently or are capped without a notice; [the reference](skills/shared/reference.md) lists them.
 
 Env overrides (precedence: flags > env > profile > defaults): `NESTR_PROFILE`, `NESTR_API_KEY`, `NESTR_HOST`. Credentials live in the OS keyring, or a `0600` file on platforms without one (e.g. Linux musl builds).
 
@@ -116,7 +119,7 @@ Besides your request, every API call carries three identifying headers: `User-Ag
 | `templates` | list the templates offered at a nest; capture an item as a template |
 | `links`, `insights`, `hints`, `export` | graph links, metrics, hint counts, JSON dumps |
 | `webhooks` | workspace event subscriptions |
-| `agents`, `connectors` | run agents and set their cadence, read AI usage per role; connect outside tools to roles |
+| `agents`, `connectors` | run agents, set their cadence and model ceiling, read AI usage per role or circle; connect outside tools to roles |
 
 Run `nestr <group> --help` for subcommands. A fuller command map with per-group notes lives in [`skills/shared/reference.md`](skills/shared/reference.md).
 

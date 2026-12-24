@@ -65,7 +65,7 @@ async fn posts_subresource_hits_path() {
         .mount(&server)
         .await;
     let client = NestrClient::new(server.uri(), "tok").unwrap();
-    let data = circles::fetch_posts(&client, "ws1", "c1", &[])
+    let (data, _) = circles::fetch_posts(&client, "ws1", "c1", &[])
         .await
         .unwrap();
     assert_eq!(data[0]["_id"], "p1");

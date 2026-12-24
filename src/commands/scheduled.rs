@@ -578,7 +578,7 @@ fn ambiguous_error(nest: &str, rows: &[Value]) -> anyhow::Error {
 pub async fn run_waiting(g: &GlobalArgs) -> Result<()> {
     let (cfg, client) = resolve_client(g).await?;
     let data = fetch_waiting(&client).await?;
-    render::output_nests(&data, None, cfg.output, false)
+    render::output_nests(&data, None, cfg.output)
 }
 
 pub async fn run_due(args: DueArgs, g: &GlobalArgs) -> Result<()> {
