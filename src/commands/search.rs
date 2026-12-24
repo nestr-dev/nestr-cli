@@ -3,7 +3,7 @@ use clap::Args;
 use serde_json::Value;
 
 use crate::api_client::{unwrap_data, NestrClient};
-use crate::commands::{resolve_client, GlobalArgs};
+use crate::commands::{resolve_client, stable_order, GlobalArgs};
 use crate::render;
 
 #[derive(Args)]
@@ -15,7 +15,7 @@ pub struct SearchArgs {
     pub r#in: Option<String>,
     #[arg(long)]
     pub limit: Option<u32>,
-    #[arg(long, conflicts_with = "in")]
+    #[arg(long)]
     pub page: Option<u32>,
     /// Strip rich-text markup from results.
     #[arg(long)]
@@ -83,6 +83,7 @@ pub async fn run(args: SearchArgs, g: &GlobalArgs) -> Result<()> {
         extra.push(("sort", s));
     }
     let query = strict_query(&args.query, args.strict);
+    stable_order(&mut extra, Some(&query));
 
     // A workspace-wide search needs a workspace; a nest-scoped search (--in) does not.
     let workspace = if args.r#in.is_some() {
@@ -91,6 +92,6 @@ pub async fn run(args: SearchArgs, g: &GlobalArgs) -> Result<()> {
         cfg.require_workspace()?
     };
     let (data, meta) = run_search(&client, workspace, &query, args.r#in.as_deref(), &extra).await?;
-    render::output_nests(&data, meta.as_ref(), cfg.output, true)?;
+    render::output_nests(&data, meta.as_ref(), cfg.output)?;
     Ok(())
 }

@@ -99,9 +99,57 @@ Role reads also carry a `shared_skills` hint (`count`, `sources` nearest circle 
 and a url to that search), separate from the `skills` hint, which counts only the
 role's own skills.
 
-Most list commands paginate with `--limit` and `--page` (page-based); pass `--page N`
-to fetch the next page when the footer shows more. (`notifications list` is the
-exception — it pages with `--limit`/`--skip`.)
+**A list can be cut off.** The API returns at most 50 rows a page on most lists,
+whatever `--limit` says. When more rows follow, the CLI names the flag that reads on:
+
+- text: the footer, e.g. `page 1/3 · 120 total · --page 2 for more`.
+- `-o json`: a `paging` notice on stderr, e.g.
+  `{"paging":{"next":"--page 2","nextPage":2,"page":1,"total":120,"totalPages":3}}`.
+
+To read on, run the same command again with `next`. Replace the `--page`, `--skip` or
+`--before` it already has (giving a flag twice is an error) and keep everything else the
+same: ids, `--in`, filters, sort and `--limit`. The list has ended when a run **succeeds**
+(exit 0) and prints no `paging` notice. A failed run prints none either, and that says
+nothing about the list.
+
+For `dm show --unread` or `--read`, `next` is a whole command, because `dm show` can't turn
+the page: `nestr dm posts <threadId> --unread --page 2`. Run that instead of repeating
+`dm show`, and add the global flags you used (`-p`, `--host`, `-o json`): `next` leaves
+them out.
+
+A missing `paging` notice says nothing on these commands:
+
+- `nests recurrence occurrences`: `hasMore`, `nextCursorMs` and `truncated` are in the
+  output itself. To read on, pass `--cursor <nextCursorMs>`, and stop once you have the
+  dates or the number of rows you need: a rule without COUNT or UNTIL never ends, so
+  `hasMore` stays true for thousands of dates. Also stop when `hasMore` is false or
+  `truncated` is true. When it is truncated, `hasMore` is still true, but the same cursor
+  returns the same page. Text output says so; `-o json` only has the field.
+- `nests members` and `nests series points`: they print a `meta` line on stderr instead.
+- `activity`, `labels activity`, `queues threads`, `waiting`, `due` and `scheduled list`:
+  the API caps them and has no next page, and they don't say when they are cut off.
+
+`--limit` and `--page` work on `search`, `nests children`, `projects list`, `roles list`,
+`circles list`/`roles`/`projects`/`posts`/`tensions`, `users roles`, `comments list`,
+`links list`, `workspaces list`, `tensions list`, `dm list` (200 a page at most) and
+`dm posts`. `tensions mine` and `tensions awaiting-consent` have `--page` only. Two
+lists read on another way: `notifications list` with `--skip`, `nests activity` with
+`--before <cursor>`.
+
+Most numbered lists come oldest first unless you sort them. The exceptions: `dm list` has
+the latest activity first, `tensions mine`, `tensions awaiting-consent` and posts read with
+`--unread` come newest first, and `links list` keeps its stored order.
+
+Pages can still overlap. Rows that tie on the sort field can repeat or go missing: rows
+made in one batch can share a `createdAt`, and many rows have no due date. So can rows on
+a list that changes while you read it. Drop repeats by `_id`, or by `id` where a list uses
+that (`dm list`, `nests activity`). Don't do this on `links list`: a nest linked in more
+than one way has a row for each relation and direction, all with the same `_id`. Rows of
+`nests recurrence occurrences` have neither field: use `instant` there. If you sort, pick
+a field that differs per row.
+
+With `--unread` or `--read` the server filters after it cuts the page, so a page can
+hold fewer rows than `--limit`, and no total is shown. Go by the footer or the notice.
 
 ## What a nest is
 
@@ -322,5 +370,5 @@ print this as a `url:` line in `-o text`; don't hand-build links from memory.
 | `templates` | what a nest offers under "Apply template", and capturing an item as one; create from one with `nests create --template` | nestr-org |
 | `links`, `insights`, `hints`, `export` | graph links, metrics for a period and circle comparison, hint counts, JSON dumps | nestr-insights |
 | `webhooks` | workspace event subscriptions | nestr-webhooks |
-| `agents` | create, update and run agents; reactive or autonomous mode per nest; `agents usage` AI usage per role for a month | nestr-agents |
+| `agents` | create, update and run agents; reactive or autonomous mode and a model ceiling per nest; `agents usage` AI usage per role or circle for a month | nestr-agents |
 | `connectors` | connector catalog, bindings to roles, connect links | nestr-agents |

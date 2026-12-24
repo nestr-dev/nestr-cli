@@ -177,7 +177,7 @@ pub async fn run(cmd: LinksCmd, g: &GlobalArgs) -> Result<()> {
                 params.push(("page", p));
             }
             let (data, meta) = fetch_links(&client, &nest_id, relation.as_deref(), &params).await?;
-            render::output_links(&data, meta.as_ref(), cfg.output, true)?;
+            render::output_links(&data, meta.as_ref(), cfg.output)?;
         }
         LinksCmd::Add {
             source_id,

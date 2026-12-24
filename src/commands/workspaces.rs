@@ -3,7 +3,7 @@ use clap::Subcommand;
 use serde_json::Value;
 
 use crate::api_client::{unwrap_data, NestrClient};
-use crate::commands::{resolve_client, GlobalArgs};
+use crate::commands::{resolve_client, stable_order, GlobalArgs};
 use crate::config::{self, OutputFormat};
 use crate::render::{self, print_json};
 use crate::safety;
@@ -181,9 +181,11 @@ pub async fn run(cmd: WorkspacesCmd, g: &GlobalArgs) -> Result<()> {
             page,
         } => {
             let params = list_params(search.as_deref(), limit, page)?;
-            let pairs: Vec<(&str, &str)> = params.iter().map(|(k, v)| (*k, v.as_str())).collect();
+            let mut pairs: Vec<(&str, &str)> =
+                params.iter().map(|(k, v)| (*k, v.as_str())).collect();
+            stable_order(&mut pairs, None);
             let (data, meta) = fetch_list(&client, &pairs).await?;
-            render::output_nests(&data, meta.as_ref(), cfg.output, true)?;
+            render::output_nests(&data, meta.as_ref(), cfg.output)?;
         }
         WorkspacesCmd::Docs { cmd } => crate::commands::docs::run(cmd, &cfg, &client).await?,
         WorkspacesCmd::Get { id } => {

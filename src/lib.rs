@@ -5,6 +5,7 @@ pub mod error;
 pub mod keyring_store;
 pub mod notices;
 pub mod oauth;
+pub mod paging;
 pub mod render;
 pub mod safety;
 pub mod validation;
