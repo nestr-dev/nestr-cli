@@ -62,12 +62,20 @@ pub fn get_secret(profile: &str, key: &str) -> Result<Option<String>> {
     Ok(load_map(profile)?.and_then(|m| m.get(key).cloned()))
 }
 
-pub fn delete_profile(profile: &str) {
-    if let Ok(entry) = keyring::Entry::new(SERVICE_NAME, profile) {
-        match entry.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => {}
-            Err(e) => eprintln!("Warning: failed to delete keyring entry for {profile}: {e}"),
-        }
+/// Delete a profile's keyring entry. `false` means there was none, which is no failure.
+pub fn delete_profile(profile: &str) -> Result<bool> {
+    let entry = keyring::Entry::new(SERVICE_NAME, profile).context("creating keyring entry")?;
+    match entry.delete_credential() {
+        Ok(()) => Ok(true),
+        Err(keyring::Error::NoEntry) => Ok(false),
+        Err(e) => Err(anyhow::anyhow!("deleting from keyring: {e}")),
+    }
+}
+
+/// [`delete_profile`] for callers that carry on without it: a failure is only a warning.
+pub fn delete_profile_or_warn(profile: &str) {
+    if let Err(e) = delete_profile(profile) {
+        eprintln!("Warning: failed to delete keyring entry for {profile}: {e:#}");
     }
 }
 
@@ -94,7 +102,7 @@ mod tests {
             get_secret(profile, "api_key").unwrap(),
             Some("secret-123".into())
         );
-        delete_profile(profile);
+        delete_profile(profile).unwrap();
         assert_eq!(get_secret(profile, "api_key").unwrap(), None);
     }
 }

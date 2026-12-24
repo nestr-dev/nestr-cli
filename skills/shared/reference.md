@@ -11,7 +11,7 @@ nestr profiles use <name>                # set the default profile
 nestr profiles remove <name>             # delete a profile + its credentials
 nestr auth login [profile]               # (re)run the browser OAuth login
 nestr auth status [profile]              # show resolved profile + token validity
-nestr auth logout [profile]              # invalidate + clear local credentials
+nestr auth logout [profile]              # end the session + clear local credentials; warns if the session may still be valid
 nestr me                                 # verify auth + show the active identity
 ```
 

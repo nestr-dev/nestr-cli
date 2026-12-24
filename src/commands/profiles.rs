@@ -76,7 +76,7 @@ pub fn run_remove(name: String, yes: bool) -> Result<()> {
         &format!("Delete profile '{name}' and its credentials?"),
         yes,
     )?;
-    keyring_store::delete_profile(&name);
+    keyring_store::delete_profile_or_warn(&name);
     config::delete_profile_file(&name)?;
     println!("Profile '{name}' deleted.");
     Ok(())
@@ -156,7 +156,7 @@ pub async fn run_add(name: Option<String>, host_override: Option<String>) -> Res
         profile.credential_storage = pick_storage()?;
         match profile.credential_storage {
             CredentialStorage::OsStore => {
-                keyring_store::delete_profile(&name);
+                keyring_store::delete_profile_or_warn(&name);
                 oauth::store_tokens_keyring(&name, &tokens)?;
             }
             CredentialStorage::File => {
