@@ -62,16 +62,10 @@ fn write_profile(home: &std::path::Path, name: &str, host: &str, storage: &str, 
     .unwrap();
 }
 
-/// Log a file-stored profile out with the binary; returns stdout and stderr. Checks
-/// what holds for every logout: it succeeds, the profile file keeps no credential, old
-/// or new, none is printed, and stdout agrees with stderr about the outcome.
-async fn logout(host: &str, credential: &str) -> (String, String) {
-    let home = tempfile::tempdir().unwrap();
-    let name = format!("logout-test-{}", std::process::id());
-    write_profile(home.path(), &name, host, "file", credential);
+async fn run_logout_binary(home: &std::path::Path, name: &str) -> (bool, String, String) {
     let out = tokio::process::Command::new(env!("CARGO_BIN_EXE_nestr"))
-        .args(["auth", "logout", &name, "--yes"])
-        .env("NESTR_HOME", home.path())
+        .args(["auth", "logout", name, "--yes"])
+        .env("NESTR_HOME", home)
         // Neither may play a part: logout is about the profile's own session.
         .env("NESTR_API_KEY", "env-key")
         .env("NESTR_HOST", "http://127.0.0.1:9")
@@ -79,9 +73,22 @@ async fn logout(host: &str, credential: &str) -> (String, String) {
         .output()
         .await
         .unwrap();
-    let stdout = String::from_utf8(out.stdout).unwrap();
-    let stderr = String::from_utf8(out.stderr).unwrap();
-    assert!(out.status.success(), "{stderr}");
+    (
+        out.status.success(),
+        String::from_utf8(out.stdout).unwrap(),
+        String::from_utf8(out.stderr).unwrap(),
+    )
+}
+
+/// Log a file-stored profile out with the binary; returns stdout and stderr. Checks
+/// what holds for every logout: it succeeds, the profile file keeps no credential, old
+/// or new, none is printed, and stdout agrees with stderr about the outcome.
+async fn logout(host: &str, credential: &str) -> (String, String) {
+    let home = tempfile::tempdir().unwrap();
+    let name = format!("logout-test-{}", std::process::id());
+    write_profile(home.path(), &name, host, "file", credential);
+    let (ok, stdout, stderr) = run_logout_binary(home.path(), &name).await;
+    assert!(ok, "{stderr}");
     let file = home.path().join(format!(".nestr/profiles/{name}.toml"));
     let left = std::fs::read_to_string(file).unwrap();
     assert!(left.contains("workspace_id"), "{left}");
@@ -99,11 +106,12 @@ async fn logout(host: &str, credential: &str) -> (String, String) {
             "a credential was printed"
         );
     }
-    assert_eq!(
-        stdout.contains("Logged out"),
-        !stderr.contains(WARNING),
-        "{stdout}{stderr}"
-    );
+    let last_line = if stderr.contains(WARNING) {
+        format!("Removed the local login of profile '{name}'.\n")
+    } else {
+        format!("Logged out of profile '{name}'.\n")
+    };
+    assert_eq!(stdout, last_line, "{stderr}");
     (stdout, stderr)
 }
 
@@ -136,7 +144,7 @@ async fn a_refusal_after_the_refresh_warns_and_is_not_retried() {
     logout_route(&server, "new-access", 401, 1).await;
     let (_, err) = logout(&server.uri(), &oauth(LATER, true)).await;
     assert!(err.contains(WARNING), "{err}");
-    assert!(err.contains("nestr auth login"), "{err}");
+    assert!(err.contains("API keys and connections"), "{err}");
 }
 
 #[tokio::test]
@@ -179,7 +187,7 @@ async fn a_refresh_that_fails_for_another_reason_warns() {
         token_route(&server, reply, 1).await;
         let (_, err) = logout(&server.uri(), &oauth(LATER, true)).await;
         assert!(err.contains(WARNING), "{err}");
-        assert!(err.contains("refresh tokens may stay valid"), "{err}");
+        assert!(err.contains("may still be valid"), "{err}");
         assert!(!err.contains('\u{1b}'), "{err:?}");
     }
 }
@@ -202,7 +210,7 @@ async fn an_api_key_profile_ends_with_its_own_key() {
         logout_route(&server, "old-key", status, 1).await;
         let (_, err) = logout(&server.uri(), "auth = \"api_key\"\napi_key = \"old-key\"\n").await;
         assert_eq!(err.contains(WARNING), warns, "{status}: {err}");
-        assert_eq!(err.contains("API key may still be valid"), warns, "{err}");
+        assert_eq!(err.contains("may still be valid"), warns, "{err}");
     }
 }
 
@@ -213,9 +221,71 @@ async fn an_unreachable_server_still_clears_the_local_login() {
     assert!(err.contains(WARNING), "{err}");
 }
 
+#[tokio::test]
+async fn a_profile_file_that_cannot_be_read_is_left_alone_and_reported() {
+    let credential = oauth(LATER, true);
+    for (storage, extra) in [("file", "not toml\n"), ("vault", "")] {
+        let home = tempfile::tempdir().unwrap();
+        let name = format!("logout-test-{}", std::process::id());
+        let rest = format!("{extra}{credential}");
+        write_profile(home.path(), &name, "http://127.0.0.1:9", storage, &rest);
+        let file = home.path().join(format!(".nestr/profiles/{name}.toml"));
+        let before = std::fs::read(&file).unwrap();
+        let (ok, out, err) = run_logout_binary(home.path(), &name).await;
+        assert!(!ok && out.is_empty(), "{out}{err}");
+        assert!(err.contains(WARNING), "{err}");
+        assert!(err.contains("may still be valid"), "{err}");
+        assert!(err.contains(&file.display().to_string()), "{err}");
+        assert!(std::fs::read(&file).unwrap() == before, "the file changed");
+    }
+}
+
+#[tokio::test]
+async fn an_unknown_profile_is_an_error() {
+    let home = tempfile::tempdir().unwrap();
+    let (ok, out, err) = run_logout_binary(home.path(), "logout-test-none").await;
+    assert!(!ok && out.is_empty(), "{out}{err}");
+    assert!(err.contains("'logout-test-none' not found"), "{err}");
+}
+
+/// Another `nestr` that wants to refresh waits on the profiles lock, so logout has to
+/// hold it while it talks to the server.
+#[tokio::test]
+async fn the_profiles_lock_is_held_while_the_session_is_ended() {
+    let server = MockServer::start().await;
+    let home = tempfile::tempdir().unwrap();
+    let name = format!("logout-test-{}", std::process::id());
+    write_profile(
+        home.path(),
+        &name,
+        &server.uri(),
+        "file",
+        &oauth(LATER, true),
+    );
+    let lock = home.path().join(".nestr/profiles/.lock");
+    let held = Arc::new(Mutex::new(None));
+    let seen = held.clone();
+    Mock::given(method("GET"))
+        .and(path("/api/users/me/logout"))
+        .respond_with(move |_: &wiremock::Request| {
+            let file = std::fs::File::create(&lock).unwrap();
+            *seen.lock().unwrap() = Some(file.try_lock().is_err());
+            ResponseTemplate::new(200).set_body_json(json!({}))
+        })
+        .expect(1)
+        .mount(&server)
+        .await;
+    let (ok, _, err) = run_logout_binary(home.path(), &name).await;
+    assert!(ok, "{err}");
+    assert_eq!(*held.lock().unwrap(), Some(true));
+}
+
 /// An in-memory keyring that records every write, so the test never touches the real one.
 #[derive(Clone, Default)]
 struct Memory(Arc<Mutex<Entries>>);
+
+/// The profile whose entry can't be deleted.
+const STUCK: &str = "kr-stuck";
 
 /// The stored secrets by profile, and how many writes there were.
 type Entries = (HashMap<String, Vec<u8>>, usize);
@@ -243,6 +313,9 @@ impl CredentialApi for Slot {
         store.0.get(&self.1).cloned().ok_or(keyring::Error::NoEntry)
     }
     fn delete_credential(&self) -> keyring::Result<()> {
+        if self.1 == STUCK {
+            return Err(keyring::Error::NoStorageAccess("locked".into()));
+        }
         let mut store = self.0 .0.lock().unwrap();
         store
             .0
@@ -258,7 +331,7 @@ impl CredentialApi for Slot {
 /// Runs in this process, because the binary would open the real keyring. The other
 /// tests here only start the binary, so the process-wide settings touch nothing else.
 #[tokio::test]
-async fn a_keyring_login_is_refreshed_ended_and_removed_without_a_new_write() {
+async fn a_keyring_login_is_removed_without_a_new_write_or_reported() {
     let server = MockServer::start().await;
     logout_route(&server, "old-access", 401, 1).await;
     token_route(&server, new_pair(), 1).await;
@@ -292,6 +365,23 @@ async fn a_keyring_login_is_refreshed_ended_and_removed_without_a_new_write() {
         let left = std::fs::read_to_string(file).unwrap();
         assert!(!left.contains("new-"), "{left}");
     }
+
+    // A failed deletion is an error when the login lives in the keyring, and doesn't
+    // matter when it lives in the file, as on a machine without a keyring.
+    let key = "auth = \"api_key\"\n";
+    write_profile(home.path(), STUCK, &server.uri(), "os_store", key);
+    let err = nestr_cli::commands::auth::run_logout(Some(STUCK.into()), true)
+        .await
+        .unwrap_err();
+    assert!(
+        err.to_string().contains("may still be in the OS keyring"),
+        "{err}"
+    );
+    write_profile(home.path(), STUCK, &server.uri(), "file", key);
+    nestr_cli::commands::auth::run_logout(Some(STUCK.into()), true)
+        .await
+        .unwrap();
+
     let store = store.0.lock().unwrap();
     assert!(store.0.is_empty(), "a credential stayed in the keyring");
     assert_eq!(store.1, 0, "logout wrote to the keyring");
