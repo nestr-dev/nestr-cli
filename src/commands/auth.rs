@@ -38,64 +38,79 @@ pub async fn run_login(profile: Option<String>) -> Result<()> {
     Ok(())
 }
 
-/// The profile's own credential. `config::resolve` would let `NESTR_API_KEY` win, and
-/// logout would then end that key's session instead of the profile's.
-async fn stored_bearer(name: &str, p: &Profile) -> Result<Option<String>> {
-    Ok(match (p.auth, p.credential_storage) {
-        (AuthKind::ApiKey, CredentialStorage::File) => p.api_key.clone(),
-        (AuthKind::ApiKey, CredentialStorage::OsStore) => {
-            keyring_store::get_secret(name, "api_key")?
-        }
-        (AuthKind::OAuth, storage) => {
-            let tokens = match storage {
-                CredentialStorage::File => p.oauth_tokens.clone(),
-                CredentialStorage::OsStore => oauth::load_tokens_keyring(name)?,
-            };
-            let Some(tokens) = tokens else {
-                return Ok(None);
-            };
-            if !tokens.is_valid() && tokens.refresh_token.is_none() {
-                return Ok(None);
-            }
-            let resolved = oauth::resolve_token(
-                name,
-                &p.token_url(),
-                &p.client_id(),
-                storage,
-                Some(&tokens),
-                false,
-            )
-            .await;
-            match resolved {
-                Ok((bearer, _)) => Some(bearer),
-                // The refresh token is dead too, so there is no session left.
-                Err(e) if e.to_string().contains("invalid_grant") => None,
-                Err(e) => return Err(e),
-            }
-        }
-    })
+/// Ask the server to end the session `bearer` belongs to. `false` means it refused the
+/// bearer (401). Any 2xx reply counts as done, JSON or not.
+async fn request_logout(p: &Profile, bearer: &str) -> Result<bool> {
+    let reply = NestrClient::new(p.api_base(), bearer)?
+        .get::<serde_json::Value>("/users/me/logout", &[])
+        .await;
+    match reply {
+        Ok(_)
+        | Err(NestrError::NonJson {
+            status: 200..=299, ..
+        }) => Ok(true),
+        Err(NestrError::Auth(_)) => Ok(false),
+        Err(e) => Err(e.into()),
+    }
 }
 
-/// End the profile's session on the server. A session the server already rejects is
-/// over, and any 2xx reply counts, JSON or not.
-async fn end_session(name: &str) -> Result<()> {
-    let p = config::load_profile(name)?;
-    if let Some(bearer) = stored_bearer(name, &p).await? {
-        let reply = NestrClient::new(p.api_base(), &bearer)?
-            .get::<serde_json::Value>("/users/me/logout", &[])
-            .await;
-        match reply {
-            Ok(_)
-            | Err(
-                NestrError::Auth(_)
-                | NestrError::NonJson {
-                    status: 200..=299, ..
-                },
-            ) => {}
-            Err(e) => return Err(e.into()),
+/// End the profile's session on the server. `Ok` means no session is left; an error
+/// means it may still be alive.
+///
+/// Uses the profile's own credential and host: `config::resolve` would let
+/// `NESTR_API_KEY` win, and logout would then end that key's session instead.
+async fn end_session(name: &str, p: &Profile) -> Result<()> {
+    if p.auth == AuthKind::ApiKey {
+        let key = match p.credential_storage {
+            CredentialStorage::File => p.api_key.clone(),
+            CredentialStorage::OsStore => keyring_store::get_secret(name, "api_key")?,
+        };
+        if let Some(key) = key {
+            // Nothing can renew a key, so a refused one is dead.
+            request_logout(p, &key).await?;
         }
+        return Ok(());
+    }
+
+    let tokens = match p.credential_storage {
+        CredentialStorage::File => p.oauth_tokens.clone(),
+        CredentialStorage::OsStore => oauth::load_tokens_keyring(name)?,
+    };
+    let Some(tokens) = tokens else {
+        return Ok(());
+    };
+    // The stored expiry is not consulted: only the server knows whether it still
+    // takes the token.
+    if request_logout(p, &tokens.access_token).await? {
+        return Ok(());
+    }
+    // A refused access token says nothing about the refresh token, which can keep the
+    // session alive. The new pair is used once and never stored.
+    let Some(refresh_token) = tokens.refresh_token else {
+        return Ok(());
+    };
+    let fresh = match oauth::refresh(&p.token_url(), &p.client_id(), &refresh_token).await {
+        Ok(fresh) => fresh,
+        Err(e) if oauth::is_invalid_grant(&e) => return Ok(()),
+        Err(e) => return Err(e.context("the access token was refused and refreshing it failed")),
+    };
+    if !request_logout(p, &fresh.access_token).await? {
+        bail!("the server refused the access token, also after a refresh");
     }
     Ok(())
+}
+
+/// What may still be valid after a logout the server did not confirm, and the way out.
+fn still_valid_advice(name: &str, auth: AuthKind) -> String {
+    match auth {
+        AuthKind::ApiKey => "The API key may still be valid. If you no longer need it, delete it \
+                             in Nestr."
+            .into(),
+        AuthKind::OAuth => format!(
+            "Its access and refresh tokens may stay valid until they expire. To end it, run \
+             `nestr auth login {name}`, grant the same access, and log out again."
+        ),
+    }
 }
 
 /// `nestr auth logout [profile]` — invalidate server-side and clear local creds.
@@ -104,13 +119,25 @@ pub async fn run_logout(profile: Option<String>, yes: bool) -> Result<()> {
     let name = profile.unwrap_or(global.default_profile);
     crate::safety::confirm_destructive(&format!("Log out profile '{name}'?"), yes)?;
 
+    // Held until the local credentials are gone, so another `nestr` can't refresh the
+    // session in between and leave a live pair behind. Without the lock, carry on.
+    let _lock = config::lock_profiles().ok();
+
     // Best effort: the local credentials go either way.
-    if let Err(e) = end_session(&name).await {
+    let loaded = config::load_profile(&name);
+    let auth = loaded.as_ref().ok().map(|p| p.auth);
+    let ended = match loaded {
+        Ok(p) => end_session(&name, &p).await,
+        Err(e) => Err(e),
+    };
+    if let Err(e) = &ended {
         eprintln!(
-            "warning: could not end the session on the server, so it may stay valid until it \
-             expires: {}",
+            "warning: could not end the session on the server: {}",
             crate::render::sanitize(&format!("{e:#}"))
         );
+        if let Some(auth) = auth {
+            eprintln!("{}", still_valid_advice(&name, auth));
+        }
     }
 
     keyring_store::delete_profile(&name);
@@ -121,7 +148,11 @@ pub async fn run_logout(profile: Option<String>, yes: bool) -> Result<()> {
             config::save_profile(&name, &p)?;
         }
     }
-    println!("Logged out of profile '{name}'.");
+    if ended.is_ok() {
+        println!("Logged out of profile '{name}'.");
+    } else {
+        println!("Removed the local login of profile '{name}'.");
+    }
     Ok(())
 }
 

@@ -222,6 +222,22 @@ fn send_http_response(mut stream: &TcpStream, status: u16, body: &str) {
     let _ = stream.flush();
 }
 
+/// The token endpoint refused a request. `code` is the OAuth error code from the body
+/// (RFC 6749 §5.2); the message is a short, cleaned excerpt that may not show it.
+#[derive(Debug, thiserror::Error)]
+#[error("Token endpoint failed ({status}){snippet}")]
+struct TokenEndpointError {
+    status: reqwest::StatusCode,
+    code: Option<String>,
+    snippet: String,
+}
+
+/// Whether a failed refresh means the refresh token itself is expired or revoked.
+pub(crate) fn is_invalid_grant(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<TokenEndpointError>()
+        .is_some_and(|e| e.code.as_deref() == Some("invalid_grant"))
+}
+
 async fn post_token_form(token_url: &str, form: &[(&str, &str)]) -> Result<TokenResponse> {
     // The token exchange / refresh POSTs the auth code or refresh token and receives
     // fresh tokens; refuse to do so over cleartext http to a non-loopback host
@@ -250,10 +266,15 @@ async fn post_token_form(token_url: &str, form: &[(&str, &str)]) -> Result<Token
             .and_then(|v| v.to_str().ok())
             .map(String::from);
         let body = resp.text().await.unwrap_or_default();
-        bail!(
-            "Token endpoint failed ({status}){}",
-            crate::error::body_snippet(content_type.as_deref(), &body)
-        );
+        let code = serde_json::from_str::<serde_json::Value>(&body)
+            .ok()
+            .and_then(|v| v["error"].as_str().map(String::from));
+        return Err(TokenEndpointError {
+            status,
+            code,
+            snippet: crate::error::body_snippet(content_type.as_deref(), &body),
+        }
+        .into());
     }
     resp.json::<TokenResponse>()
         .await
@@ -310,7 +331,12 @@ pub async fn browser_login(
     .await
 }
 
-async fn refresh(token_url: &str, client_id: &str, refresh_token: &str) -> Result<TokenResponse> {
+/// Trade a refresh token for a new pair. Nothing is stored: that is up to the caller.
+pub(crate) async fn refresh(
+    token_url: &str,
+    client_id: &str,
+    refresh_token: &str,
+) -> Result<TokenResponse> {
     post_token_form(
         token_url,
         &[
