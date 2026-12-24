@@ -322,5 +322,5 @@ print this as a `url:` line in `-o text`; don't hand-build links from memory.
 | `templates` | what a nest offers under "Apply template", and capturing an item as one; create from one with `nests create --template` | nestr-org |
 | `links`, `insights`, `hints`, `export` | graph links, metrics for a period and circle comparison, hint counts, JSON dumps | nestr-insights |
 | `webhooks` | workspace event subscriptions | nestr-webhooks |
-| `agents` | create, update and run agents; reactive or autonomous mode per nest; `agents usage` AI usage per role for a month | nestr-agents |
+| `agents` | create, update and run agents; reactive or autonomous mode and a model ceiling per nest; `agents usage` AI usage per role or circle for a month | nestr-agents |
 | `connectors` | connector catalog, bindings to roles, connect links | nestr-agents |

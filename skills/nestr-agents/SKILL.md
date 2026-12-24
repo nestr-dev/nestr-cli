@@ -1,6 +1,6 @@
 ---
 name: nestr-agents
-description: Use when setting up or operating Nestr agents and connectors from the terminal — creating an agent, running it on a nest, setting it reactive or autonomous on a cadence, registering connectors, binding them to a role, and handing a person the link to connect an account.
+description: Use when setting up or operating Nestr agents and connectors from the terminal — creating an agent, running it on a nest, setting it reactive or autonomous on a cadence, capping the model its runs may use, reading AI usage per role or circle, registering connectors, binding them to a role, and handing a person the link to connect an account.
 ---
 
 # Nestr Agents & Connectors
@@ -80,6 +80,7 @@ The output gives a watch link where the agent reports back. Pass it to whoever a
 nestr agents usage                        # this month, every role you may read
 nestr agents usage --month 2026-11        # a past month (YYYY-MM, UTC)
 nestr agents usage --role <roleId>        # one role
+nestr agents usage --circle <circleId>    # a circle and its sub-circles, with their total
 nestr agents usage --mine                 # as an agent: only the roles it fills
 ```
 
@@ -87,9 +88,17 @@ Usage is in AI tokens, the credit unit (1000 per US dollar), with run counts and
 LLM tokens behind them; `-o json` adds a per-day series for each role. Circle admins
 see the roles in their circle and its sub-circles, workspace admins every role, and an
 agent the roles it fills; anyone else gets a 403. Roles not listed (ones you may not
-read, or not asked for with `--role`) are summed into one "Other roles" row, so the
-rows always add up to the workspace total. A run
-counts once it finishes, so a run still going is not in the numbers yet.
+read, or not asked for with `--role` or `--circle`) are summed into one "Other roles"
+row. The role rows, "Other roles", "No role" (runs not tied to a role) and "Before
+tracking" (runs from before usage was split by role) add up to the workspace total; the
+last three are left out when empty. A run counts once it finishes, so a run still going
+is not in the numbers yet.
+
+`--circle` adds a "Circle total" row, a subtotal of the role rows above it that must not
+be added to the others, and the circle's share of the workspace's AI tokens (`circle` in
+`-o json`, where `shareOfWorkspace` runs from 0 to 1). You need to be an admin of that
+circle or of one above it. It doesn't combine with `--role` or `--mine`. For the anchor
+circle there is no circle row: its total is the workspace total.
 
 ## Reactive or autonomous
 
@@ -97,23 +106,36 @@ The mode is set per nest, never on the agent as a whole. Items under a nest inhe
 its setting unless they set their own.
 
 ```bash
-nestr agents mode get <agentId> --nest <nestId>     # mode, cadence, and where it comes from
+nestr agents mode get <agentId> --nest <nestId>     # mode, cadence, ceiling, and where the mode comes from
 nestr agents mode set <agentId> --nest <nestId> --mode reactive
-nestr agents mode set <agentId> --nest <nestId> --mode autonomous --recheck continuous
+nestr agents mode set <agentId> --nest <nestId> --mode autonomous --recheck daily
 nestr agents mode set <agentId> --nest <nestId> --mode autonomous \
   --recheck "FREQ=WEEKLY;BYDAY=MO,WE,FR" --start 2026-10-19T09:00:00 --tz Europe/Amsterdam
-nestr agents mode clear <agentId> --nest <nestId>   # inherit again
+nestr agents mode set <agentId> --nest <nestId> --complexity easy   # only the ceiling
+nestr agents mode clear <agentId> --nest <nestId>   # inherit again, ceiling included
 ```
 
 `mode set` and `mode clear` need a user login.
 
-- `--recheck` is required with `autonomous`. Use `continuous` to work the item until
-  it is done or blocked, or an RRULE (`hourly`, `daily` and `weekly` are shorthand).
-  Nothing runs more often than hourly.
+- `--recheck` is required with `autonomous`: `hourly`, `daily`, `weekly`, or an RRULE.
+  The most often is every 15 minutes (`FREQ=MINUTELY;INTERVAL=15`; a rule in minutes
+  takes no BY parts). Each run costs credit, so pick the slowest rhythm that does the job.
 - `--start` sets when the schedule starts and the time of day it runs. A time with no
   offset is read in `--tz`, which defaults to UTC.
 - A cadence re-checks **one item** until it is done. For a job that should happen
   again and again, like a weekly report, use a repeating task assigned to the agent.
+- `--complexity` is a ceiling on how capable a model the agent's own runs on this nest
+  may use (scheduled, assigned and due work, not a person chatting with it). It never
+  forces a more expensive model.
+  - `easy`: always the cheapest model.
+  - `medium`: the cheapest or the mid model, chosen per run.
+  - `hard`: any model, chosen per run.
+  - `auto`: no ceiling of its own, so one set on a role or circle above applies. With
+    none there either, only scheduled runs are capped, at medium.
+- To change only the ceiling, pass `--complexity` without `--mode`. Naming the mode and
+  cadence again restarts the schedule. Setting a mode without `--complexity` keeps the
+  ceiling already set on the nest.
+- `mode get` shows the ceiling in effect, inherited or not; `mode set` shows the nest's own.
 
 ## Connectors (admin)
 
