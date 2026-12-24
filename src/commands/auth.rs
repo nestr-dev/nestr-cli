@@ -1,4 +1,4 @@
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, Result};
 
 use crate::api_client::NestrClient;
 use crate::config::{self, AuthKind, CredentialStorage, Profile};
@@ -100,45 +100,64 @@ async fn end_session(name: &str, p: &Profile) -> Result<()> {
     Ok(())
 }
 
-/// Remove the profile's credentials from this machine. An error means they, or some of
-/// them, may still be here. A profile file that can't be read is left as it is.
+/// How to end a session, or a key, that logout could not end.
+const REVOKE_ADVICE: &str = "The session or API key may still be valid. To end it, revoke it in \
+                             the list of API keys and connections in Nestr.";
+
+/// Remove the profile's credentials from this machine: from the keyring and from the
+/// profile file, whichever of the two fails. An error names every place that may still
+/// hold them. A profile file that can't be read is left as it is.
 fn remove_local_login(name: &str) -> Result<()> {
     let keyring = keyring_store::delete_profile(name);
-    let path = config::profile_file(name);
-    let in_file = || {
-        format!(
-            "Could not remove the local login of profile '{name}': its credentials may still \
-             be in {}",
-            path.display()
-        )
-    };
     let loaded = config::load_profile(name).ok();
-    match (&loaded, keyring) {
-        (Some(p), Err(e)) if p.credential_storage == CredentialStorage::OsStore => {
-            return Err(e.context(format!(
-                "Could not remove the local login of profile '{name}': its credentials may \
-                 still be in the OS keyring"
-            )));
+    let storage = loaded.as_ref().map(|p| p.credential_storage);
+
+    let mut left = Vec::new();
+    match keyring {
+        Ok(_) => {}
+        Err(e) if storage == Some(CredentialStorage::OsStore) => {
+            left.push(format!("in the OS keyring ({e:#})"));
         }
         // The login isn't known to live there; a machine without a keyring ends up here.
-        (_, Err(e)) => {
-            eprintln!("Warning: failed to delete keyring entry for {name}: {e:#}");
-        }
-        (_, Ok(())) => {}
+        Err(e) => eprintln!("Warning: failed to delete keyring entry for {name}: {e:#}"),
     }
-    let Some(mut p) = loaded else {
+    let path = config::profile_file(name);
+    match loaded {
+        Some(mut p) if p.oauth_tokens.is_some() || p.api_key.is_some() => {
+            p.oauth_tokens = None;
+            p.api_key = None;
+            if let Err(e) = config::save_profile(name, &p) {
+                left.push(format!("in {} ({e:#})", path.display()));
+            }
+        }
+        Some(_) => {}
+        None => left.push(format!(
+            "in {} (it can't be read as a profile, so it was left as it is; fix or delete it)",
+            path.display()
+        )),
+    }
+    if !left.is_empty() {
         bail!(
-            "{}. That file can't be read as a profile, so it was left as it is; fix or \
-             delete it.",
-            in_file()
+            "Could not remove the local login of profile '{name}': its credentials may still be {}",
+            left.join(" and ")
         );
-    };
-    if p.oauth_tokens.is_some() || p.api_key.is_some() {
-        p.oauth_tokens = None;
-        p.api_key = None;
-        config::save_profile(name, &p).with_context(in_file)?;
     }
     Ok(())
+}
+
+/// The error for a profile without a file, after removing a login that was left for it
+/// in the keyring.
+fn profile_not_found(name: &str) -> anyhow::Error {
+    let keyring = match keyring_store::delete_profile(name) {
+        Ok(false) => String::new(),
+        Ok(true) => {
+            format!(" A login left in the OS keyring under that name was removed. {REVOKE_ADVICE}")
+        }
+        Err(e) => {
+            format!(" Any login left in the OS keyring under that name could not be removed: {e:#}")
+        }
+    };
+    anyhow::anyhow!("Profile '{name}' not found.{keyring}")
 }
 
 /// `nestr auth logout [profile]` — invalidate server-side and clear local creds.
@@ -146,14 +165,15 @@ pub async fn run_logout(profile: Option<String>, yes: bool) -> Result<()> {
     let global = config::load_config().unwrap_or_default();
     let name = profile.unwrap_or(global.default_profile);
     config::validate_profile_name(&name)?;
-    if !config::profile_file(&name).try_exists().unwrap_or(true) {
-        bail!("Profile '{name}' not found.");
-    }
     crate::safety::confirm_destructive(&format!("Log out profile '{name}'?"), yes)?;
 
     // Held until the local credentials are gone, so another `nestr` can't refresh the
     // session in between and leave a live pair behind. Without the lock, carry on.
     let _lock = config::lock_profiles().ok();
+
+    if !config::profile_file(&name).try_exists().unwrap_or(true) {
+        return Err(profile_not_found(&name));
+    }
 
     // Best effort: the local credentials go either way.
     let ended = match config::load_profile(&name) {
@@ -165,10 +185,7 @@ pub async fn run_logout(profile: Option<String>, yes: bool) -> Result<()> {
             "warning: could not end the session on the server: {}",
             crate::render::sanitize(&format!("{e:#}"))
         );
-        eprintln!(
-            "The session or API key may still be valid. To end it, revoke it in the list of \
-             API keys and connections in Nestr."
-        );
+        eprintln!("{REVOKE_ADVICE}");
     }
 
     remove_local_login(&name)?;

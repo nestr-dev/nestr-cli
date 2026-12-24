@@ -283,15 +283,22 @@ async fn the_profiles_lock_is_held_while_the_session_is_ended() {
     assert_eq!(*held.lock().unwrap(), Some(true));
 }
 
-/// An in-memory keyring that records every write, so the test never touches the real one.
+/// An in-memory keyring, so the test never touches the real one.
 #[derive(Clone, Default)]
 struct Memory(Arc<Mutex<Entries>>);
 
 /// The profile whose entry can't be deleted.
 const STUCK: &str = "kr-stuck";
 
-/// The stored secrets by profile, and how many writes there were.
-type Entries = (HashMap<String, Vec<u8>>, usize);
+#[derive(Default)]
+struct Entries {
+    /// The stored secrets, by profile.
+    secrets: HashMap<String, Vec<u8>>,
+    writes: usize,
+    /// Deletions, and those that ran without the profiles lock.
+    deletions: usize,
+    unlocked: usize,
+}
 
 struct Slot(Memory, String);
 
@@ -307,24 +314,31 @@ impl CredentialBuilderApi for Memory {
 impl CredentialApi for Slot {
     fn set_secret(&self, secret: &[u8]) -> keyring::Result<()> {
         let mut store = self.0 .0.lock().unwrap();
-        store.0.insert(self.1.clone(), secret.into());
-        store.1 += 1;
+        store.secrets.insert(self.1.clone(), secret.into());
+        store.writes += 1;
         Ok(())
     }
     fn get_secret(&self) -> keyring::Result<Vec<u8>> {
         let store = self.0 .0.lock().unwrap();
-        store.0.get(&self.1).cloned().ok_or(keyring::Error::NoEntry)
+        store
+            .secrets
+            .get(&self.1)
+            .cloned()
+            .ok_or(keyring::Error::NoEntry)
     }
     fn delete_credential(&self) -> keyring::Result<()> {
+        let mut store = self.0 .0.lock().unwrap();
+        let lock = nestr_cli::config::profiles_dir().join(".lock");
+        let lock = std::fs::File::create(lock).unwrap();
+        store.deletions += 1;
+        store.unlocked += usize::from(lock.try_lock().is_ok());
         if self.1 == STUCK {
             return Err(keyring::Error::NoStorageAccess("locked".into()));
         }
-        let mut store = self.0 .0.lock().unwrap();
-        store
-            .0
-            .remove(&self.1)
-            .map(|_| ())
-            .ok_or(keyring::Error::NoEntry)
+        match store.secrets.remove(&self.1) {
+            Some(_) => Ok(()),
+            None => Err(keyring::Error::NoEntry),
+        }
     }
     fn as_any(&self) -> &dyn std::any::Any {
         self
@@ -339,12 +353,21 @@ async fn a_keyring_login_is_removed_without_a_new_write_or_reported() {
     logout_route(&server, "old-access", 401, 1).await;
     token_route(&server, new_pair(), 1).await;
     logout_route(&server, "new-access", 200, 1).await;
-    logout_route(&server, "old-key", 200, 1).await;
+    // Once from the keyring, twice from a file: the stuck file login and the unsaved one.
+    logout_route(&server, "old-key", 200, 3).await;
 
     let store = Memory::default();
     keyring::set_default_credential_builder(Box::new(store.clone()));
     let home = tempfile::tempdir().unwrap();
     std::env::set_var("NESTR_HOME", home.path());
+    let file = |name: &str| nestr_cli::config::profile_file(name);
+    let read = |name: &str| std::fs::read_to_string(file(name)).unwrap();
+    let put = |name: &str, key: &str, secret: String| {
+        let entry = json!({ key: secret }).to_string().into_bytes();
+        let mut store = store.0.lock().unwrap();
+        store.secrets.insert(name.into(), entry);
+    };
+    let logout = |name: &str| nestr_cli::commands::auth::run_logout(Some(name.into()), true);
 
     let tokens =
         json!({"access_token": "old-access", "refresh_token": "old-refresh", "expiry": LATER});
@@ -354,38 +377,57 @@ async fn a_keyring_login_is_removed_without_a_new_write_or_reported() {
     ] {
         let auth = format!("auth = \"{auth}\"\n");
         write_profile(home.path(), name, &server.uri(), "os_store", &auth);
-        let entry = json!({ key: secret }).to_string();
-        store
-            .0
-            .lock()
-            .unwrap()
-            .0
-            .insert(name.into(), entry.into_bytes());
-        nestr_cli::commands::auth::run_logout(Some(name.into()), true)
-            .await
-            .unwrap();
-        let file = home.path().join(format!(".nestr/profiles/{name}.toml"));
-        let left = std::fs::read_to_string(file).unwrap();
-        assert!(!left.contains("new-"), "{left}");
+        put(name, key, secret);
+        logout(name).await.unwrap();
+        assert!(!read(name).contains("new-"), "a new token was stored");
     }
 
-    // A failed deletion is an error when the login lives in the keyring, and doesn't
-    // matter when it lives in the file, as on a machine without a keyring.
-    let key = "auth = \"api_key\"\n";
-    write_profile(home.path(), STUCK, &server.uri(), "os_store", key);
-    let err = nestr_cli::commands::auth::run_logout(Some(STUCK.into()), true)
-        .await
-        .unwrap_err();
+    // A failed deletion is an error when the login lives in the keyring, and only a
+    // warning when it lives in the file, as on a machine without a keyring. Either way
+    // the file is cleared.
+    let in_file = "auth = \"api_key\"\napi_key = \"old-key\"\n";
+    write_profile(home.path(), STUCK, &server.uri(), "os_store", in_file);
+    let err = logout(STUCK).await.unwrap_err().to_string();
+    assert!(err.contains("may still be in the OS keyring"), "{err}");
+    assert!(!err.contains(".toml"), "{err}");
+    assert!(!read(STUCK).contains("old-key"), "the file was not cleared");
+    write_profile(home.path(), STUCK, &server.uri(), "file", in_file);
+    logout(STUCK).await.unwrap();
+    assert!(!read(STUCK).contains("old-key"), "the file was not cleared");
+
+    // A file that reads but can't be saved: a directory sits where its temp file goes.
+    for (name, storage, in_keyring) in [("kr-unsaved", "file", false), (STUCK, "os_store", true)] {
+        write_profile(home.path(), name, &server.uri(), storage, in_file);
+        let temp = format!(".{name}.toml.{}.tmp", std::process::id());
+        std::fs::create_dir(file(name).with_file_name(temp)).unwrap();
+        let err = logout(name).await.unwrap_err().to_string();
+        let shown = file(name).display().to_string();
+        assert!(err.contains(&shown), "{err}");
+        assert_eq!(err.contains("in the OS keyring"), in_keyring, "{err}");
+    }
+
+    // Without a profile file, a login left in the keyring still goes.
+    put("kr-orphan", "api_key", "old-key".into());
+    let err = logout("kr-orphan").await.unwrap_err().to_string();
     assert!(
-        err.to_string().contains("may still be in the OS keyring"),
+        err.contains("not found") && err.contains("was removed"),
         "{err}"
     );
-    write_profile(home.path(), STUCK, &server.uri(), "file", key);
-    nestr_cli::commands::auth::run_logout(Some(STUCK.into()), true)
-        .await
-        .unwrap();
+    let err = logout("kr-orphan").await.unwrap_err().to_string();
+    assert_eq!(err, "Profile 'kr-orphan' not found.");
+    std::fs::remove_file(file(STUCK)).unwrap();
+    let err = logout(STUCK).await.unwrap_err().to_string();
+    assert!(
+        err.contains("not found") && err.contains("could not be removed"),
+        "{err}"
+    );
 
     let store = store.0.lock().unwrap();
-    assert!(store.0.is_empty(), "a credential stayed in the keyring");
-    assert_eq!(store.1, 0, "logout wrote to the keyring");
+    assert!(
+        store.secrets.is_empty(),
+        "a credential stayed in the keyring"
+    );
+    assert_eq!(store.writes, 0, "logout wrote to the keyring");
+    assert!(store.deletions > 0);
+    assert_eq!(store.unlocked, 0, "a deletion ran without the lock");
 }

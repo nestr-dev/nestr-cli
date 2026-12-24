@@ -62,11 +62,12 @@ pub fn get_secret(profile: &str, key: &str) -> Result<Option<String>> {
     Ok(load_map(profile)?.and_then(|m| m.get(key).cloned()))
 }
 
-/// Delete a profile's keyring entry. An entry that isn't there is not a failure.
-pub fn delete_profile(profile: &str) -> Result<()> {
+/// Delete a profile's keyring entry. `false` means there was none, which is no failure.
+pub fn delete_profile(profile: &str) -> Result<bool> {
     let entry = keyring::Entry::new(SERVICE_NAME, profile).context("creating keyring entry")?;
     match entry.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Ok(()) => Ok(true),
+        Err(keyring::Error::NoEntry) => Ok(false),
         Err(e) => Err(anyhow::anyhow!("deleting from keyring: {e}")),
     }
 }
