@@ -362,7 +362,7 @@ pub(crate) fn store_stored_tokens_keyring(profile: &str, stored: &StoredOAuthTok
 
 pub(crate) fn load_tokens_keyring(profile: &str) -> Result<Option<StoredOAuthTokens>> {
     match crate::keyring_store::get_secret(profile, "oauth_tokens")? {
-        Some(json) => Ok(Some(serde_json::from_str(&json)?)),
+        Some(json) => crate::keyring_store::parse_entry(profile, &json).map(Some),
         None => Ok(None),
     }
 }

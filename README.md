@@ -91,7 +91,7 @@ A snooze ends at the start of a day or at a time in your Nestr profile's time zo
 | Flag | Purpose |
 |---|---|
 | `-p, --profile <name>` | pick a profile for this invocation |
-| `--api-key <key>` / `--host <url>` | override the profile's credential / host. Never pass `--api-key` on a command line: it is visible in shell history and `ps`. Use a profile, or `NESTR_API_KEY`. |
+| `--api-key <key>` / `--host <url>` | override the profile's credential / host. Never pass `--api-key` on a command line: it is visible in shell history and `ps`. Use a profile, or `NESTR_API_KEY`. A profile's stored credential is sent only to that profile's host: for another host, set `NESTR_API_KEY` or add a profile. |
 | `-o, --output text\|json` | `text` tables (default) or raw `json` for `jq` |
 | `--yes` | skip destructive-action confirmations (required for agents/scripts) |
 | `--read-only` | hard-block every write (also `NESTR_READ_ONLY=1`) |

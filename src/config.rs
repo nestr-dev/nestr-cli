@@ -170,7 +170,36 @@ pub fn load_profile(name: &str) -> Result<Profile> {
     let raw = std::fs::read_to_string(&path).with_context(|| {
         format!("Profile '{name}' not found. Run `nestr profiles add` to set it up.")
     })?;
-    toml::from_str(&raw).with_context(|| format!("parsing profile '{name}'"))
+    toml::from_str(&raw).map_err(|e| profile_parse_error(name, &path, &raw, &e))
+}
+
+/// Say where a profile file is wrong without repeating anything from it: it can hold
+/// credentials. The parser's `Display` quotes the line and its `message()` can quote the
+/// value, so neither is used, nor kept as a source that `{:#}` or `{:?}` would print.
+fn profile_parse_error(name: &str, path: &Path, raw: &str, e: &toml::de::Error) -> anyhow::Error {
+    let missing = ["host", "workspace_id", "access_token"]
+        .into_iter()
+        .find(|field| e.message() == format!("missing field `{field}`"));
+    let problem = if raw.parse::<toml::Table>().is_err() {
+        "it is not valid TOML".to_string()
+    } else if let Some(field) = missing {
+        format!("`{field}` is missing")
+    } else {
+        "a value has the wrong type or is not one of the allowed values".to_string()
+    };
+    let place = match e.span().and_then(|span| raw.get(..span.start)) {
+        Some(before) if missing.is_none() => {
+            let line = before.matches('\n').count() + 1;
+            let column = before.chars().rev().take_while(|c| *c != '\n').count() + 1;
+            format!(", at line {line}, column {column}")
+        }
+        _ => String::new(),
+    };
+    anyhow::anyhow!(
+        "Can't read profile '{name}' ({}): {problem}{place}. Fix the file, or set the \
+         profile up again with `nestr profiles add`.",
+        path.display()
+    )
 }
 
 /// Reject profile names that could escape the profiles directory or create stray
@@ -404,6 +433,12 @@ pub fn active_profile_name(profile_override: Option<&str>) -> String {
         .unwrap_or_else(|| load_config().unwrap_or_default().default_profile)
 }
 
+/// Same scheme, host and port. A URL that doesn't parse matches nothing but itself.
+fn same_origin(a: &str, b: &str) -> bool {
+    a == b
+        || matches!((url::Url::parse(a), url::Url::parse(b)), (Ok(a), Ok(b)) if a.origin() == b.origin())
+}
+
 /// Resolve the active profile into a ready-to-use config.
 /// `--api-key` / `NESTR_API_KEY` / `--host` / `--workspace` overrides are applied.
 pub async fn resolve(
@@ -421,12 +456,24 @@ pub async fn resolve(
         .unwrap_or_else(|| global.default_profile.clone());
 
     let mut profile = load_profile(&name)?;
+    let profile_host = profile.host.clone();
     if let Some(h) = host_flag {
         profile.host = h.to_string();
     }
     let host_overridden = host_flag.is_some();
 
     let env_api_key = std::env::var("NESTR_API_KEY").ok();
+    // A stored credential belongs to the profile's host. Only a key given explicitly
+    // for this call may go to another one.
+    if api_key_flag.is_none() && env_api_key.is_none() && !same_origin(&profile.host, &profile_host)
+    {
+        anyhow::bail!(
+            "--host/NESTR_HOST ({}) is not the host of profile '{name}' ({profile_host}), so its \
+             stored credential is not sent there. Set NESTR_API_KEY to a key for that host, or \
+             add a profile for it with `nestr --host <url> profiles add`.",
+            profile.host
+        );
+    }
     let bearer = match profile.auth {
         AuthKind::ApiKey => {
             let profile_key = match profile.credential_storage {
@@ -548,6 +595,23 @@ mod tests {
         assert!(cfg.require_workspace().is_err());
         cfg.workspace_id = "ws1".to_string();
         assert_eq!(cfg.require_workspace().unwrap(), "ws1");
+    }
+
+    #[test]
+    fn a_profile_parse_error_quotes_nothing_in_any_form() {
+        let top = "host = \"h\"\nworkspace_id = \"w\"\n";
+        for line in [
+            "api_key = \"Zq7Xv9Kw",
+            "auth = \"Zq7Xv9Kw\"",
+            "oauth_tokens = \"Zq7Xv9Kw\"",
+        ] {
+            let raw = format!("{top}{line}");
+            let e = toml::from_str::<Profile>(&raw).unwrap_err();
+            let e = profile_parse_error("p", Path::new("p.toml"), &raw, &e);
+            for text in [format!("{e}"), format!("{e:#}"), format!("{e:?}")] {
+                assert!(text.contains("line 3") && !text.contains("Zq7X"), "{text}");
+            }
+        }
     }
 
     fn test_profile(host: &str) -> Profile {
