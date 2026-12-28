@@ -19,12 +19,21 @@ pub fn os_keyring_available() -> bool {
 
 type SecretMap = HashMap<String, String>;
 
+/// Parse JSON kept in the keyring. The parser's error can quote a value, so it is
+/// dropped rather than passed on.
+pub(crate) fn parse_entry<T: serde::de::DeserializeOwned>(profile: &str, json: &str) -> Result<T> {
+    serde_json::from_str(json).map_err(|_| {
+        anyhow::anyhow!(
+            "Can't read the OS keyring entry of profile '{profile}': it is not in the expected \
+             form. Run `nestr profiles remove {profile}`, then `nestr profiles add`."
+        )
+    })
+}
+
 fn load_map(profile: &str) -> Result<Option<SecretMap>> {
     let entry = keyring::Entry::new(SERVICE_NAME, profile).context("creating keyring entry")?;
     match entry.get_password() {
-        Ok(json) => Ok(Some(
-            serde_json::from_str(&json).context("parsing keyring secrets")?,
-        )),
+        Ok(json) => parse_entry(profile, &json).map(Some),
         Err(keyring::Error::NoEntry) => Ok(None),
         Err(e) => Err(anyhow::anyhow!("reading from keyring: {e}")),
     }
@@ -91,6 +100,26 @@ mod tests {
     ))]
     fn os_keyring_available_when_backend_compiled() {
         assert!(os_keyring_available());
+    }
+
+    #[test]
+    fn a_broken_entry_is_not_quoted() {
+        use crate::oauth::StoredOAuthTokens;
+        let map = |json| parse_entry::<SecretMap>("p", json).unwrap_err();
+        let tokens = |json| parse_entry::<StoredOAuthTokens>("p", json).unwrap_err();
+        for e in [
+            map(r#""Zq7Xv9Kw""#),
+            map(r#"{"api_key": 73918264}"#),
+            map(r#"{"api_key": "Zq7Xv9Kw"#),
+            tokens(r#""Zq7Xv9Kw""#),
+            tokens(r#"{"access_token": 73918264}"#),
+            tokens(r#"{"access_token": "a", "expiry": "Zq7Xv9Kw"}"#),
+        ] {
+            for text in [format!("{e}"), format!("{e:#}"), format!("{e:?}")] {
+                assert!(text.contains("profile 'p'"), "{text}");
+                assert!(!text.contains("Zq7X") && !text.contains("7391"), "{text}");
+            }
+        }
     }
 
     #[test]
